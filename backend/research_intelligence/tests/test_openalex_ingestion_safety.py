@@ -96,3 +96,14 @@ class OpenAlexIngestionSafetyTestCase(TestCase):
 
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["pdf_url"], "https://arxiv.org/pdf/2611.99999")
+
+    def test_oversized_or_query_splits_under_1500_char_limit(self):
+        terms = [f'"robotic term {i}"' for i in range(90)]
+        big_query = " OR ".join(terms)
+        self.assertGreater(len(big_query), 1500)
+        chunks = OpenAlexScraperProvider._split_or_query(big_query)
+        self.assertGreater(len(chunks), 1)
+        for c in chunks:
+            self.assertLessEqual(len(c), OpenAlexScraperProvider.MAX_QUERY_CHARS)
+            self.assertFalse(c.startswith("OR "))
+            self.assertFalse(c.endswith(" OR"))

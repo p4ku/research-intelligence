@@ -18,9 +18,78 @@ class OpenAlexScraperProvider(BaseScraperProvider):
     and direct PDF URL resolution across all OpenAlex locations.
     """
 
+    MAX_QUERY_CHARS = 1350  # OpenAlex proxy enforces a hard 1500-char limit on `search`
+
     def __init__(self, n_last_days: int = 7, api_key: str | None = None):
         super().__init__(n_last_days=n_last_days)
         self.api_key = api_key or os.environ.get("OPENALEX_API_KEY", "").strip() or None
+
+    @classmethod
+    def _split_or_query(cls, query: str, max_len: int = MAX_QUERY_CHARS) -> list[str]:
+        """
+        Splits oversized top-level boolean OR queries into chunks <= max_len characters
+        so OpenAlex never rejects them with HTTP 400 ('Search query too long').
+        """
+        q = (query or "").strip()
+        if len(q) <= max_len:
+            return [q] if q else []
+
+        terms = []
+        buf = []
+        in_quotes = False
+        paren_depth = 0
+        i = 0
+        n = len(q)
+        while i < n:
+            ch = q[i]
+            if ch == '"':
+                in_quotes = not in_quotes
+                buf.append(ch)
+                i += 1
+            elif not in_quotes and ch == '(':
+                paren_depth += 1
+                buf.append(ch)
+                i += 1
+            elif not in_quotes and ch == ')' and paren_depth > 0:
+                paren_depth -= 1
+                buf.append(ch)
+                i += 1
+            elif not in_quotes and paren_depth == 0 and q[i:i + 4] == ' OR ':
+                term = "".join(buf).strip()
+                if term:
+                    terms.append(term)
+                buf = []
+                i += 4
+            else:
+                buf.append(ch)
+                i += 1
+        last = "".join(buf).strip()
+        if last:
+            terms.append(last)
+
+        if len(terms) == 1 and terms[0].startswith('(') and terms[0].endswith(')'):
+            return cls._split_or_query(terms[0][1:-1], max_len=max_len)
+
+        if len(terms) <= 1:
+            return [q[:max_len].rsplit(' ', 1)[0] if ' ' in q[:max_len] else q[:max_len]]
+
+        chunks = []
+        current = []
+        current_len = 0
+        for term in terms:
+            if len(term) > max_len:
+                term = term[:max_len]
+            added_len = len(term) if not current else len(term) + 4
+            if current and current_len + added_len > max_len:
+                chunks.append(" OR ".join(current))
+                current = [term]
+                current_len = len(term)
+            else:
+                current.append(term)
+                current_len += added_len
+        if current:
+            chunks.append(" OR ".join(current))
+        return chunks
 
     def search(
         self,
@@ -33,6 +102,59 @@ class OpenAlexScraperProvider(BaseScraperProvider):
         n_last_days: int | None = None,
     ) -> list[dict]:
         effective_limit = max(1, int(limit or 10000))
+        query_chunks = self._split_or_query(query)
+        if not query_chunks:
+            return []
+        if len(query_chunks) == 1:
+            return self._search_single_query(
+                query_chunks[0],
+                effective_limit=effective_limit,
+                sort_by=sort_by,
+                sort_order=sort_order,
+                start_date=start_date,
+                end_date=end_date,
+                n_last_days=n_last_days,
+            )
+
+        logger.info(
+            f"Splitting oversized OpenAlex query ({len(query)} chars) into {len(query_chunks)} chunks <= {self.MAX_QUERY_CHARS} chars."
+        )
+        merged = []
+        seen_ids = set()
+        for chunk in query_chunks:
+            if len(merged) >= effective_limit:
+                break
+            remaining = effective_limit - len(merged)
+            chunk_results = self._search_single_query(
+                chunk,
+                effective_limit=remaining,
+                sort_by=sort_by,
+                sort_order=sort_order,
+                start_date=start_date,
+                end_date=end_date,
+                n_last_days=n_last_days,
+            )
+            for item in chunk_results:
+                hid = item.get("hash_id") or item.get("source_url") or item.get("title")
+                if hid and hid in seen_ids:
+                    continue
+                if hid:
+                    seen_ids.add(hid)
+                merged.append(item)
+                if len(merged) >= effective_limit:
+                    break
+        return merged
+
+    def _search_single_query(
+        self,
+        query: str,
+        effective_limit: int,
+        sort_by: str = "relevance",
+        sort_order: str = "desc",
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        n_last_days: int | None = None,
+    ) -> list[dict]:
         encoded_query = urllib.parse.quote(query)
         base_url = f"https://api.openalex.org/works?search={encoded_query}"
         if sort_by == "date":
