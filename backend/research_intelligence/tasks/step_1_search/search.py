@@ -149,7 +149,11 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
             doi = item.get('doi') or (item.get('other_url') if 'doi.org' in item.get('other_url', '') else None)
             # Normalized here, once, rather than in each provider: every source
             # reaches the corpus through this loop.
-            title = one_line(item['title'])
+            raw_title = one_line(item['title'])
+            title = (raw_title[:509] + "...") if len(raw_title) > 512 else raw_title
+            raw_pdf = (item.get('pdf_url', '') or item.get('original_pdf_path', '') or '').strip()
+            safe_pdf_path = raw_pdf[:2048] if raw_pdf else ''
+            safe_source_db = str(item.get('source_database', 'arxiv') or 'arxiv')[:50]
 
             norm_doi = normalize_doi(doi)
             norm_arxiv = normalize_arxiv_id(arxiv_id)
@@ -164,8 +168,10 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
                 is_duplicate = True
 
             if is_duplicate:
-                clean_doi = norm_doi if norm_doi else doi
-                clean_arxiv = norm_arxiv if norm_arxiv else arxiv_id
+                clean_doi = (norm_doi if norm_doi else doi)
+                clean_doi = clean_doi[:255] if clean_doi else None
+                clean_arxiv = (norm_arxiv if norm_arxiv else arxiv_id)
+                clean_arxiv = clean_arxiv[:100] if clean_arxiv else None
 
                 existing_p_id = (
                     doi_to_id.get(norm_doi)
@@ -193,8 +199,8 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
                     if existing_p:
                         # Enrich existing paper with any newly found fields
                         updated_fields = []
-                        if not existing_p.original_pdf_path and (item.get('pdf_url') or item.get('original_pdf_path')):
-                            existing_p.original_pdf_path = item.get('pdf_url') or item.get('original_pdf_path')
+                        if not existing_p.original_pdf_path and safe_pdf_path:
+                            existing_p.original_pdf_path = safe_pdf_path
                             updated_fields.append('original_pdf_path')
                         if not existing_p.doi and clean_doi:
                             existing_p.doi = clean_doi
@@ -231,8 +237,10 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
                 skipped_count += 1
                 continue
 
-            clean_doi = norm_doi if norm_doi else doi
-            clean_arxiv = norm_arxiv if norm_arxiv else arxiv_id
+            clean_doi = (norm_doi if norm_doi else doi)
+            clean_doi = clean_doi[:255] if clean_doi else None
+            clean_arxiv = (norm_arxiv if norm_arxiv else arxiv_id)
+            clean_arxiv = clean_arxiv[:100] if clean_arxiv else None
             
             # Canonical unique hash across providers to prevent duplicates when multiple scrapers run in parallel
             if norm_doi:
@@ -265,8 +273,8 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
                 if paper:
                     created = False
                     updated_fields = []
-                    if not paper.original_pdf_path and (item.get('pdf_url') or item.get('original_pdf_path')):
-                        paper.original_pdf_path = item.get('pdf_url') or item.get('original_pdf_path')
+                    if not paper.original_pdf_path and safe_pdf_path:
+                        paper.original_pdf_path = safe_pdf_path
                         updated_fields.append('original_pdf_path')
                     if not paper.doi and clean_doi:
                         paper.doi = clean_doi
@@ -304,9 +312,9 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
                             "title": title,
                             "authors": item.get('authors', ''),
                             "abstract": one_line(item.get('abstract', '')),
-                            "source_database": item.get('source_database', 'arxiv'),
+                            "source_database": safe_source_db,
                             "source_url": clean_source[:1024] if clean_source else None,
-                            "original_pdf_path": item.get('pdf_url', '') or item.get('original_pdf_path', ''),
+                            "original_pdf_path": safe_pdf_path,
                             "meta": item.get('meta') or {}
                         }
                     )

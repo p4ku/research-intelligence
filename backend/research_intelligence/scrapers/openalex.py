@@ -1,5 +1,8 @@
+import os
+import time
 import urllib.request
 import urllib.parse
+import urllib.error
 import json
 import logging
 from datetime import datetime
@@ -7,10 +10,17 @@ from .base import BaseScraperProvider
 
 logger = logging.getLogger(__name__)
 
+
 class OpenAlexScraperProvider(BaseScraperProvider):
     """
     Scraper provider implementing OpenAlex API search and paper download.
+    Supports optional OPENALEX_API_KEY, polite-pool User-Agent, retry backoff on 429/5xx,
+    and direct PDF URL resolution across all OpenAlex locations.
     """
+
+    def __init__(self, n_last_days: int = 7, api_key: str | None = None):
+        super().__init__(n_last_days=n_last_days)
+        self.api_key = api_key or os.environ.get("OPENALEX_API_KEY", "").strip() or None
 
     def search(
         self,
@@ -45,21 +55,45 @@ class OpenAlexScraperProvider(BaseScraperProvider):
             remaining = effective_limit - len(results)
             current_per_page = min(remaining, max_page_size)
             page_url = f"{base_url}&per_page={current_per_page}&page={page}"
+            if self.api_key:
+                page_url += f"&api_key={urllib.parse.quote(self.api_key)}"
 
-            try:
-                req = urllib.request.Request(
-                    page_url, 
-                    headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64); mailto:agentic-scanner@example.com'}
-                )
-                with urllib.request.urlopen(req, timeout=15) as response:
-                    data = json.loads(response.read().decode('utf-8'))
-            except Exception as e:
-                logger.exception(f"Error querying OpenAlex API (page {page}): {str(e)}")
+            data = None
+            for attempt in range(3):
                 try:
-                    import sentry_sdk
-                    sentry_sdk.capture_exception(e)
-                except Exception:
-                    pass
+                    req = urllib.request.Request(
+                        page_url,
+                        headers={'User-Agent': 'ResearchIntelligence/1.0 (mailto:agentic-scanner@example.com)'}
+                    )
+                    with urllib.request.urlopen(req, timeout=20) as response:
+                        data = json.loads(response.read().decode('utf-8'))
+                    break
+                except urllib.error.HTTPError as e:
+                    if e.code in (429, 502, 503, 504) and attempt < 2:
+                        retry_after = e.headers.get("Retry-After") if e.headers else None
+                        wait_s = float(retry_after) if (retry_after and retry_after.isdigit()) else (1.5 * (2 ** attempt))
+                        logger.warning(f"OpenAlex API HTTP {e.code} on page {page}; retrying in {wait_s:.1f}s...")
+                        time.sleep(min(wait_s, 10.0))
+                        continue
+                    logger.exception(f"Error querying OpenAlex API (page {page}): {str(e)}")
+                    try:
+                        import sentry_sdk
+                        sentry_sdk.capture_exception(e)
+                    except Exception:
+                        pass
+                    data = None
+                    break
+                except Exception as e:
+                    logger.exception(f"Error querying OpenAlex API (page {page}): {str(e)}")
+                    try:
+                        import sentry_sdk
+                        sentry_sdk.capture_exception(e)
+                    except Exception:
+                        pass
+                    data = None
+                    break
+
+            if not data:
                 break
             
             items = data.get("results", [])
@@ -95,7 +129,13 @@ class OpenAlexScraperProvider(BaseScraperProvider):
                 best_oa = item.get("best_oa_location") or {}
                 if best_oa:
                     pdf_url = best_oa.get("pdf_url") or ""
-                
+
+                if not pdf_url:
+                    for loc in item.get("locations") or []:
+                        if isinstance(loc, dict) and loc.get("pdf_url"):
+                            pdf_url = loc["pdf_url"]
+                            break
+
                 if not pdf_url:
                     oa_info = item.get("open_access") or {}
                     pdf_url = oa_info.get("oa_url") or ""

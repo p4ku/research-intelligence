@@ -36,6 +36,11 @@ def get_default_signal_variables() -> list[dict]:
     ]
 
 
+def _current_utc_year_month():
+    from django.utils import timezone
+    return timezone.now().strftime("%Y-%m")
+
+
 class Workspace(models.Model):
     """
     Represents a specific research project (e.g., 'Agentic AI Research Scanner').
@@ -673,6 +678,12 @@ class Workspace(models.Model):
     tokens_consumed_this_month = models.BigIntegerField(default=0, help_text="Total tokens consumed this month (in + out)")
     monthly_usd_limit = models.DecimalField(max_digits=10, decimal_places=2, default=100.00)
     usd_spent_this_month = models.DecimalField(max_digits=10, decimal_places=4, default=0.0000)
+    quota_reset_month = models.CharField(
+        max_length=7,
+        default=_current_utc_year_month,
+        blank=True,
+        help_text="Active YYYY-MM UTC billing month for monthly quota counters (auto-resets on month rollover)"
+    )
     
     # Agent & Pipeline Configuration
     skip_abstract_screening = models.BooleanField(default=False, help_text="If True, skips Abstract Screening and performs direct Full-Text Screening")
@@ -687,6 +698,37 @@ class Workspace(models.Model):
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def ensure_current_month_quota(self) -> bool:
+        """
+        Atomically resets monthly token & USD counters when the UTC calendar month rolls over.
+        Returns True if a rollover reset was performed for this workspace.
+        """
+        from decimal import Decimal
+
+        current_ym = _current_utc_year_month()
+        if self.quota_reset_month == current_ym:
+            return False
+
+        updated = Workspace.objects.filter(pk=self.pk).exclude(quota_reset_month=current_ym).update(
+            tokens_in_consumed_this_month=0,
+            tokens_out_consumed_this_month=0,
+            tokens_consumed_this_month=0,
+            usd_spent_this_month=Decimal("0.0000"),
+            quota_reset_month=current_ym,
+        )
+        self.refresh_from_db(fields=[
+            'tokens_in_consumed_this_month',
+            'tokens_out_consumed_this_month',
+            'tokens_consumed_this_month',
+            'usd_spent_this_month',
+            'quota_reset_month',
+        ])
+        if updated:
+            logger.info(
+                f"🔄 [MONTHLY QUOTA RESET] Workspace '{self.name}' ({self.id}) rolled over to billing period {current_ym}."
+            )
+        return bool(updated)
 
     def record_token_usage(
         self,
@@ -706,6 +748,8 @@ class Workspace(models.Model):
         """
         from django.db.models import F
         from ..llm_providers.pricing import calculate_llm_cost
+
+        self.ensure_current_month_quota()
 
         model = model_name or self.screening_llm_model
         cost = calculate_llm_cost(model, tokens_in or 0, tokens_out or 0, tokens_cached or 0)
@@ -748,8 +792,10 @@ class Workspace(models.Model):
     def is_quota_exceeded(self):
         """
         Checks whether this workspace has exceeded its monthly USD budget or token ceiling.
+        Automatically resets counters if the UTC calendar month has rolled over.
         Returns (is_exceeded, reason_message).
         """
+        self.ensure_current_month_quota()
         if self.monthly_usd_limit and float(self.usd_spent_this_month or 0.0) >= float(self.monthly_usd_limit):
             return True, f"Monthly budget limit exceeded: spent ${float(self.usd_spent_this_month):.4f} USD of ${float(self.monthly_usd_limit):.2f} USD limit for workspace '{self.name}'."
         if self.monthly_token_limit and int(self.tokens_consumed_this_month or 0) >= int(self.monthly_token_limit):

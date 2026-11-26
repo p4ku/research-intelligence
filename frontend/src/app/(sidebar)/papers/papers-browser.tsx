@@ -3,7 +3,6 @@
 import { FilterGroup, MinScoreSlider, OptionButton } from '@/components/filter-rail'
 import { PageNav } from '@/components/page-nav'
 import { PaperCard } from '@/components/paper-card'
-import { SectionLabel } from '@/components/scanner-ui'
 import { SearchFrame } from '@/components/search-frame'
 import { StarredChip } from '@/components/star'
 import { bffFetch } from '@/lib/bff/client'
@@ -465,12 +464,6 @@ export function PapersBrowser({
               label={t('TRL window')}
               value={trlNarrowed ? `TRL ${state.minTrl}–${state.maxTrl}` : undefined}
             >
-              <div className="mb-1.5 flex items-center justify-between">
-                <SectionLabel>{t('TRL window')}</SectionLabel>
-                <span className="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-                  {state.minTrl}–{state.maxTrl}
-                </span>
-              </div>
               <div className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300">
                 <TrlSelect
                   name="min-trl"

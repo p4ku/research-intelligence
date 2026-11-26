@@ -170,7 +170,7 @@ class Paper(models.Model):
     abstract = models.TextField()
     source_database = models.CharField(max_length=50, help_text="arxiv, openalex, lens, or google_patents")
     source_url = models.URLField(max_length=1024, blank=True, null=True, help_text="Original public web URL to article landing page or repository")
-    original_pdf_path = models.CharField(max_length=512, blank=True, null=True, help_text="Storage path to original PDF (S3 / MinIO key or local filesystem path)")
+    original_pdf_path = models.CharField(max_length=2048, blank=True, null=True, help_text="Storage path to original PDF (S3 / MinIO key or remote URL prior to download)")
     converted_md_path = models.CharField(max_length=512, blank=True, null=True, help_text="Storage path to layout Markdown (S3 / MinIO key or local filesystem path)")
     
     # Raw Source Metadata

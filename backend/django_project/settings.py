@@ -425,6 +425,11 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 60.0,  # runs every 60 seconds
         'options': {'queue': 'celery'}
     },
+    'reset-monthly-workspace-quotas': {
+        'task': 'research_intelligence.tasks.auxiliary.quota_reset.reset_monthly_workspace_quotas_task',
+        'schedule': 3600.0,  # checks hourly for UTC month rollover (idempotent no-op mid-month)
+        'options': {'queue': 'celery'}
+    },
 }
 
 

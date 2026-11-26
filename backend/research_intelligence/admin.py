@@ -1921,6 +1921,7 @@ class WorkspaceAdmin(admin.ModelAdmin):
         }),
         ('Monthly Quotas & Budgets', {
             'fields': (
+                'quota_reset_month',
                 'monthly_token_limit',
                 ('tokens_in_consumed_this_month', 'tokens_out_consumed_this_month'),
                 'tokens_consumed_this_month',
