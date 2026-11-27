@@ -2266,6 +2266,25 @@ class APIKeyAdmin(admin.ModelAdmin):
     readonly_fields = ('key_id', 'hashed_secret', 'created_at', 'last_used_at', 'generate_secret_button')
     actions = ['revoke_keys']
 
+    def _is_admin_username(self, request):
+        return getattr(request.user, "username", None) == "admin"
+
+    def has_module_permission(self, request):
+        return self._is_admin_username(request) and super().has_module_permission(request)
+
+    def has_view_permission(self, request, obj=None):
+        return self._is_admin_username(request) and super().has_view_permission(request, obj=obj)
+
+    def has_add_permission(self, request):
+        return self._is_admin_username(request) and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return self._is_admin_username(request) and super().has_change_permission(request, obj=obj)
+
+    def has_delete_permission(self, request, obj=None):
+        # Allow cascading deletes when deleting a parent Workspace or User.
+        return super().has_delete_permission(request, obj=obj)
+
     def status_badge(self, obj):
         if obj.is_active:
             return render_badge("ACTIVE", "#198754")
@@ -2329,8 +2348,12 @@ class APIKeyAdmin(admin.ModelAdmin):
 
     def generate_secret(self, request, object_id):
         import secrets
+        from django.core.exceptions import PermissionDenied
         from django.http import HttpResponseRedirect, Http404
         from django.contrib import messages
+
+        if not self.has_change_permission(request):
+            raise PermissionDenied
         
         obj = self.get_object(request, object_id)
         if obj is None:

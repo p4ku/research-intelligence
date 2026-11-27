@@ -641,11 +641,18 @@ class APIKeyAdminTestCase(TestCase):
     Validates APIKey admin views, change forms, custom secret configurations, and secret generation.
     """
     def setUp(self):
-        self.user = User.objects.create_superuser(
-            username="test_admin_user",
-            email="admin@example.com",
-            password="adminpassword"
+        self.user, _ = User.objects.get_or_create(
+            username="admin",
+            defaults={
+                "email": "admin@example.com",
+                "is_staff": True,
+                "is_superuser": True,
+            },
         )
+        if not self.user.is_superuser or not self.user.is_staff:
+            self.user.is_staff = True
+            self.user.is_superuser = True
+            self.user.save(update_fields=["is_staff", "is_superuser"])
         self.workspace = Workspace.objects.create(
             name="Test Workspace",
             abstract_acceptance_criteria="Accept if...",
@@ -715,4 +722,16 @@ class APIKeyAdminTestCase(TestCase):
         self.assertFalse(self.api_key.check_secret('oldsecret'))
         messages = list(response.context['messages'])
         self.assertTrue(any("Successfully generated a new secret for API Key" in str(m) for m in messages))
+
+    def test_apikey_admin_hidden_for_non_admin_username(self):
+        other_superuser = User.objects.create_superuser(
+            username="piotr",
+            email="piotr@example.com",
+            password="password123",
+        )
+        self.client.force_login(other_superuser)
+        changelist_url = reverse('admin:research_intelligence_apikey_changelist')
+        self.assertEqual(self.client.get(changelist_url).status_code, 403)
+        gen_url = reverse('admin:generate-apikey-secret', args=[self.api_key.id])
+        self.assertEqual(self.client.get(gen_url).status_code, 403)
 
