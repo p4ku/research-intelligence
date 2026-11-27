@@ -5388,8 +5388,7 @@ class SubscriberAdmin(admin.ModelAdmin):
         return super().has_change_permission(request, obj=obj)
 
     def has_delete_permission(self, request, obj=None):
-        if not is_feature_enabled(Feature.EMAIL_NOTIFICATIONS):
-            return False
+        # Allow cascading deletes when deleting a parent Workspace even if EMAIL_NOTIFICATIONS is disabled.
         return super().has_delete_permission(request, obj=obj)
 
     @admin.display(description="Subscribed Feeds & Reports", ordering="subscription_type")
