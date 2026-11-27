@@ -89,12 +89,13 @@ class FeatureSwitchingIntegrationTestCase(TestCase):
         self.assertTrue(ws_admin.has_change_permission(request))
         self.assertTrue(ws_admin.has_delete_permission(request))
 
-        # SubscriberAdmin remains gated on EMAIL_NOTIFICATIONS
+        # SubscriberAdmin remains gated on EMAIL_NOTIFICATIONS, except delete
+        # which stays enabled so parent Workspace deletion can cascade.
         self.assertFalse(sub_admin.has_module_permission(request))
         self.assertFalse(sub_admin.has_view_permission(request))
         self.assertFalse(sub_admin.has_add_permission(request))
         self.assertFalse(sub_admin.has_change_permission(request))
-        self.assertFalse(sub_admin.has_delete_permission(request))
+        self.assertTrue(sub_admin.has_delete_permission(request))
 
     @override_settings(FEATURES={"SCHEDULING": True, "EMAIL_NOTIFICATIONS": True})
     def test_admin_permissions_granted_when_features_enabled(self):
