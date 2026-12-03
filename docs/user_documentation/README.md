@@ -27,8 +27,8 @@ SRI automates the entire lifecycle from academic ingestion to custom scorecards 
  1. WORKSPACE SETUP              2. EXTRACTION SCHEMAS             3. SCRAPER INGESTION
  ┌─────────────────────────┐     ┌─────────────────────────┐       ┌─────────────────────────┐
  │ • Define Scope & Goals  │ ──► │ • Define Structured KPIs│  ───► │ • Configure ArXiv /     │
- │ • Abstract Screening    │     │   (TRL, Fit, Novelty)   │       │   OpenAlex / Lens       │
- │ • Full-Text PDF Criteria│     │ • Schema Constraints    │       │ • Target Scraper Query  │
+ │ • Abstract Screening    │     │   (TRL, Fit, Novelty)   │       │   OpenAlex / Patents /  │
+ │ • Full-Text PDF Criteria│     │ • Schema Constraints    │       │   Lens Scrapers         │
  └─────────────────────────┘     └─────────────────────────┘       └─────────────────────────┘
                                                                                 │
                                                                                 ▼
@@ -71,7 +71,7 @@ Choose your preferred way of working — whether you prefer the visual **Django 
 
 ### 4. 💬 Interactive Paper Chat & Deep Dive
 * **[07. Interrogating & Chatting with Papers via MCP](./07_chatting_with_papers_mcp.md)**
-  * Interacting with ingested academic papers using `ask_paper` powered by Google Gemini 3.7 Flash: deep mathematical derivations, experimental methodology validation, visual figure verification, and hallucination-guarded answers.
+  * Interacting with ingested academic papers using `ask_paper` powered by Google Gemini 3.8 Flash (or configured OpenRouter models): deep mathematical derivations, experimental methodology validation, visual figure verification, and hallucination-guarded answers.
 
 ---
 
@@ -80,5 +80,5 @@ Choose your preferred way of working — whether you prefer the visual **Django 
 1. **Massive Time Savings**: Accelerate Systematic Literature Reviews from months of manual reading to under 15 minutes of autonomous processing.
 2. **Zero Hallucinations**: Every extracted data point is tied to direct verbatim evidence quotes and visual coordinates in the original PDF.
 3. **Custom Strategic Scoring**: Write transparent Python mathematical formulas to rank papers according to your business's proprietary TRL, strategic fit, and novelty thresholds.
-4. **Multimodal Native Processing**: Directly analyzes tables, figures, charts, and equations using cutting-edge Google Gemini 3.7 Flash multimodal models.
+4. **Multimodal Native Processing**: Directly analyzes tables, figures, charts, and equations using cutting-edge Google Gemini 3.8 Flash multimodal models (or multi-vendor OpenRouter models).
 5. **Collaborative Multi-Tenancy**: Granular role-based access (Admin, Manager, Researcher) with automatic email notification digests for team stakeholders.

@@ -313,8 +313,8 @@ class OpenAlexScraperProvider(BaseScraperProvider):
                 url,
                 headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
                 max_bytes=100 * 1024 * 1024,
-                timeout=15.0
+                timeout=20.0
             )
         except Exception as e:
-            logger.exception(f"Error downloading file from {url}: {str(e)}")
-            raise e
+            logger.warning(f"Error downloading file from {url}: {str(e)}")
+            raise

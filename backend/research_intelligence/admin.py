@@ -1416,12 +1416,25 @@ class WorkspaceMemberInline(admin.TabularInline):
     fields = ('user', 'role', 'created_at')
     readonly_fields = ('created_at',)
 
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user', 'workspace')
+
+    def get_formset(self, request, obj=None, **kwargs):
+        formset = super().get_formset(request, obj, **kwargs)
+        user_field = formset.form.base_fields.get('user')
+        if user_field is not None:
+            user_field.choices = list(user_field.choices)
+        return formset
+
 
 class ScraperInline(admin.TabularInline):
     model = Scraper
     extra = 1
     fields = ('provider', 'search_query', 'n_last_days', 'extra_n_days', 'is_active', 'created_at')
     readonly_fields = ('created_at',)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('workspace')
 
 
 class SubscriberInline(admin.TabularInline):
@@ -1430,6 +1443,9 @@ class SubscriberInline(admin.TabularInline):
     fields = ('name', 'email', 'subscription_type', 'is_active', 'created_at')
     readonly_fields = ('created_at',)
 
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('workspace')
+
 
 class ExtractionDefinitionInline(admin.TabularInline):
     model = ExtractionDefinition
@@ -1437,6 +1453,9 @@ class ExtractionDefinitionInline(admin.TabularInline):
     fields = ('name', 'exit_metrics', 'has_postprocessing', 'llm_model', 'is_active', 'created_at')
     readonly_fields = ('has_postprocessing', 'created_at')
     show_change_link = True
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('workspace')
 
     @admin.display(boolean=True, description="Postprocess Code")
     def has_postprocessing(self, obj):
@@ -1449,6 +1468,9 @@ class WorkflowScheduleInline(admin.TabularInline):
     fields = ('name', 'frequency', 'time_of_day', 'n_last_days', 'is_active', 'next_run_at', 'last_run_at')
     readonly_fields = ('next_run_at', 'last_run_at')
     show_change_link = True
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('workspace')
 
 
 # Helper function to render formatted component metrics summary
@@ -4374,17 +4396,17 @@ class ExtractionDefinitionAdmin(SortableAdminMixin, admin.ModelAdmin):
                 target.order, curr_obj.order = curr_obj.order, target.order
                 target.save(update_fields=['order'])
                 curr_obj.save(update_fields=['order'])
-                messages.success(request, f"Przesunięto '{curr_obj.name}' wyżej (pozycja #{curr_obj.order}).")
+                messages.success(request, f"Moved '{curr_obj.name}' up (position #{curr_obj.order}).")
             elif direction == 'down' and curr_idx < len(ws_defs) - 1:
                 target = ws_defs[curr_idx + 1]
                 target.order, curr_obj.order = curr_obj.order, target.order
                 target.save(update_fields=['order'])
                 curr_obj.save(update_fields=['order'])
-                messages.success(request, f"Przesunięto '{curr_obj.name}' niżej (pozycja #{curr_obj.order}).")
+                messages.success(request, f"Moved '{curr_obj.name}' down (position #{curr_obj.order}).")
             else:
-                messages.info(request, f"Definicja '{curr_obj.name}' jest już na skrajnej pozycji.")
+                messages.info(request, f"Definition '{curr_obj.name}' is already at the boundary position.")
         else:
-            messages.warning(request, f"Nie znaleziono definicji '{obj.name}' w workspace.")
+            messages.warning(request, f"Definition '{obj.name}' not found in workspace.")
 
         changelist_url = reverse('admin:research_intelligence_extractiondefinition_changelist')
         query = request.GET.urlencode()
@@ -4392,7 +4414,7 @@ class ExtractionDefinitionAdmin(SortableAdminMixin, admin.ModelAdmin):
             changelist_url = f"{changelist_url}?{query}"
         return HttpResponseRedirect(changelist_url)
 
-    @admin.action(description="⬆️ Przesuń wybrane definicje wyżej")
+    @admin.action(description="⬆️ Move selected definitions up")
     def move_selected_up(self, request, queryset):
         moved = 0
         for obj in queryset.order_by('order'):
@@ -4411,9 +4433,9 @@ class ExtractionDefinitionAdmin(SortableAdminMixin, admin.ModelAdmin):
                 target.save(update_fields=['order'])
                 obj.save(update_fields=['order'])
                 moved += 1
-        messages.success(request, f"Przesunięto wyżej {moved} definicji.")
+        messages.success(request, f"Moved {moved} definition(s) up.")
 
-    @admin.action(description="⬇️ Przesuń wybrane definicje niżej")
+    @admin.action(description="⬇️ Move selected definitions down")
     def move_selected_down(self, request, queryset):
         moved = 0
         for obj in queryset.order_by('-order'):
@@ -4432,7 +4454,7 @@ class ExtractionDefinitionAdmin(SortableAdminMixin, admin.ModelAdmin):
                 target.save(update_fields=['order'])
                 obj.save(update_fields=['order'])
                 moved += 1
-        messages.success(request, f"Przesunięto niżej {moved} definicji.")
+        messages.success(request, f"Moved {moved} definition(s) down.")
 
     @admin.display(description="Order & Actions", ordering="order")
     def order_display(self, obj):
@@ -4452,8 +4474,8 @@ class ExtractionDefinitionAdmin(SortableAdminMixin, admin.ModelAdmin):
         return format_html(
             '<div style="display: flex; align-items: center; gap: 4px; white-space: nowrap;">'
             '  <span style="background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-weight: 700; font-family: monospace; font-size: 12px; padding: 2px 6px; border-radius: 4px; min-width: 28px; text-align: center;">#{}</span>'
-            '  <a href="{}" title="Move Up (Wyżej)" class="button" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px; font-size: 11px; text-decoration: none; cursor: pointer; line-height: 1; vertical-align: middle;">⬆️</a>'
-            '  <a href="{}" title="Move Down (Niżej)" class="button" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px; font-size: 11px; text-decoration: none; cursor: pointer; line-height: 1; vertical-align: middle;">⬇️</a>'
+            '  <a href="{}" title="Move Up" class="button" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px; font-size: 11px; text-decoration: none; cursor: pointer; line-height: 1; vertical-align: middle;">⬆️</a>'
+            '  <a href="{}" title="Move Down" class="button" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px; font-size: 11px; text-decoration: none; cursor: pointer; line-height: 1; vertical-align: middle;">⬇️</a>'
             '</div>',
             obj.order,
             up_url,
@@ -6216,6 +6238,7 @@ from django.contrib.admin.models import LogEntry
 
 @admin.register(LogEntry)
 class LogEntryAdmin(admin.ModelAdmin):
+    list_select_related = ('user', 'content_type')
     list_display = (
         'action_time',
         'user',

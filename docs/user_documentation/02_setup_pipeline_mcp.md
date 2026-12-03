@@ -24,7 +24,7 @@ With the **Schwarz Research Intelligence (SRI) Model Context Protocol (MCP)** se
  ┌──────────────────────────────────────────────────────────────────────────────────────────────────────┐
  │ 1. create_workspace(...)            ──► Creates isolated project with dual-stage criteria           │
  │ 2. add_workspace_member(...)        ──► Adds researchers and team collaborators                     │
- │ 3. create_scraper(...)              ──► Connects ArXiv / OpenAlex / Lens queries                     │
+ │ 3. create_scraper(...)              ──► Connects ArXiv / OpenAlex / Google Patents / Lens queries       │
  │ 4. create_extraction_definition(...)──► Sets JSON schemas for Battery Specs & TRL                    │
  │ 5. update_workspace(...)            ──► Installs Python AST scoring formula for ranking              │
  └──────────────────────────────────────────────────────────────────────────────────────────────────────┘

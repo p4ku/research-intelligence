@@ -50,12 +50,12 @@ When an autonomous review finishes, rich intelligence data is available across f
 Click on any paper title to view its complete audit card:
 
 ![Paper Detail & AI Screening Decision Rationale](./images/10_paper_detail.png)
-*Figure 2: Paper detail page displaying abstract, screening status, decision category, and Gemini 3.7 Flash decision reasoning.*
+*Figure 2: Paper detail page displaying abstract, screening status, decision category, and Gemini 3.8 Flash decision reasoning.*
 
 * **Bibliographic Metadata**: Title, authors, DOI, ArXiv ID, abstract, and publication date.
 * **Screening Status**: `accepted` | `rejected` | `pending` | `failed`.
 * **Screening Decision Category**: e.g., `include_full_text`, `exclude_hardware_only`, `exclude_survey`.
-* **AI Decision Rationale**: Transparent explanation of why Gemini 3.7 Flash accepted or rejected the document against your exact criteria:
+* **AI Decision Rationale**: Transparent explanation of why Gemini 3.8 Flash (or configured OpenRouter model) accepted or rejected the document against your exact criteria:
   > *"Accepted: The paper presents a novel QAOA formulation for multi-depot vehicle routing with 48 qubits, reporting a 14.2% circuit depth reduction compared to standard QAOA baselines (Section 4, Page 6)."*
 
 ---
@@ -146,6 +146,20 @@ When a run is completed, an executive summary email can be sent to all workspace
 3. In the **Action** dropdown at the top, select **Send Executive Email Digest to Subscribers**.
 4. Click **Go**.
 5. SRI automatically renders a responsive HTML email via Mailgun containing KPI counters, executive narrative briefings, and top-ranked papers.
+
+---
+
+## ⚡ Quick Actions Reference (Papers & Extractions)
+
+### Papers
+| Quick Action | What It Does |
+| :--- | :--- |
+| **⚡ Sync / Register selected papers in Document Registry** | Registers or reconciles the selected `Paper` records in the global `DocumentRegistry` (deduplication & canonical PDF/Markdown storage index). |
+
+### Extractions
+| Quick Action | What It Does |
+| :--- | :--- |
+| **🔄 Re-run selected extraction(s)** | Dispatches a fresh LLM extraction task for each selected `(Paper, ExtractionDefinition)` pair, overwriting the stored JSON fields, confidence score, and validation status. |
 
 ---
 

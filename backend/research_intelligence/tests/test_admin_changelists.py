@@ -602,3 +602,116 @@ class AdminChangelistViewsTestCase(TestCase):
         log_resp = self.client.get(reverse('admin:admin_logentry_changelist'))
         self.assertEqual(log_resp.status_code, 200)
 
+    def test_workspace_changeform_avoids_n_plus_1_member_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from research_intelligence.models import WorkspaceMember
+
+        for idx in range(6):
+            u = User.objects.create_user(
+                username=f"member_{idx}",
+                email=f"member_{idx}@example.com",
+                password="password",
+            )
+            WorkspaceMember.objects.create(
+                workspace=self.workspace,
+                user=u,
+                role="researcher",
+            )
+
+        url = reverse('admin:research_intelligence_workspace_change', args=[self.workspace.id])
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+
+        auth_user_queries = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if 'FROM "auth_user"' in q["sql"] or 'FROM `auth_user`' in q["sql"]
+        ]
+        self.assertLessEqual(
+            len(auth_user_queries),
+            3,
+            f"Expected at most 3 auth_user queries (session user + count + cached inline choices), got {len(auth_user_queries)}: {auth_user_queries}",
+        )
+
+        workspace_queries = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if 'FROM "research_intelligence_workspace"' in q["sql"]
+            or 'FROM `research_intelligence_workspace`' in q["sql"]
+        ]
+        self.assertLessEqual(
+            len(workspace_queries),
+            2,
+            f"Expected at most 2 workspace queries (no per-member N+1), got {len(workspace_queries)}: {workspace_queries}",
+        )
+
+    def test_logentry_changelist_avoids_n_plus_1_content_type_queries(self):
+        from django.contrib.admin.models import ADDITION, LogEntry
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        for idx in range(5):
+            LogEntry.objects.log_actions(
+                user_id=self.user.pk,
+                queryset=[self.workspace if idx % 2 == 0 else self.paper],
+                action_flag=ADDITION,
+                change_message=f"Added item {idx}",
+            )
+
+        url = reverse('admin:admin_logentry_changelist')
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+
+        content_type_row_queries = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if 'FROM "django_content_type" WHERE "django_content_type"."id" =' in q["sql"]
+            or 'FROM `django_content_type` WHERE `django_content_type`.`id` =' in q["sql"]
+        ]
+        self.assertEqual(
+            len(content_type_row_queries),
+            0,
+            f"Expected 0 per-row django_content_type queries, got {len(content_type_row_queries)}: {content_type_row_queries}",
+        )
+
+    def test_extraction_definition_admin_uses_english_labels_and_messages(self):
+        ws_order = Workspace.objects.create(name="Ordering Labels Workspace")
+        def_1 = ExtractionDefinition.objects.create(
+            workspace=ws_order,
+            name="Metric One",
+            order=1,
+            exit_metrics="metric_one",
+            system_prompt="Prompt 1",
+            user_prompt_template="Paper: {paper_text}",
+            response_schema={"type": "object", "properties": {"metric_one": {"type": "number"}}},
+        )
+        def_2 = ExtractionDefinition.objects.create(
+            workspace=ws_order,
+            name="Metric Two",
+            order=2,
+            exit_metrics="metric_two",
+            system_prompt="Prompt 2",
+            user_prompt_template="Paper: {paper_text}",
+            response_schema={"type": "object", "properties": {"metric_two": {"type": "number"}}},
+        )
+
+        changelist_url = reverse('admin:research_intelligence_extractiondefinition_changelist')
+        resp = self.client.get(changelist_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Move selected definitions up")
+        self.assertContains(resp, "Move selected definitions down")
+        self.assertNotContains(resp, "Wyżej")
+        self.assertNotContains(resp, "Niżej")
+
+        move_up_url = reverse('admin:research_intelligence_extractiondefinition_move_up', args=[def_2.pk])
+        move_resp = self.client.get(move_up_url, follow=True)
+        self.assertEqual(move_resp.status_code, 200)
+        self.assertContains(move_resp, "Moved &#x27;Metric Two&#x27; up (position #1).")
+        def_1.refresh_from_db()
+        def_2.refresh_from_db()
+        self.assertEqual(def_2.order, 1)
+        self.assertEqual(def_1.order, 2)
+

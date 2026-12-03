@@ -24,11 +24,11 @@ When you trigger a run, the SRI Autonomous State Engine coordinates an 8-stage D
 └────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ┌───────────────────────────────────┐
- │ 1. Search & Ingestion             │ ──► Multi-source queries (ArXiv/OpenAlex/Lens) & DOI deduplication
+ │ 1. Search & Ingestion             │ ──► Multi-source queries (ArXiv/OpenAlex/Google Patents/Lens) & dedup
  └─────────────────┬─────────────────┘
                    ▼
  ┌───────────────────────────────────┐
- │ 2. Abstract Screening             │ ──► Fast title & abstract evaluation (Gemini 3.7 Flash)
+ │ 2. Abstract Screening             │ ──► Fast title & abstract evaluation (Gemini 3.8 Flash / OpenRouter)
  └─────────────────┬─────────────────┘
                    ▼
  ┌───────────────────────────────────┐
@@ -136,17 +136,49 @@ Open any run record to inspect:
 * **Step History Preview**: Chronological audit trail of all executed stages with individual duration measurements.
 * **Component Runs Table**: Inline list of granular Celery worker tasks with links to raw storage paths and execution metrics.
 
-### 3. Administrative Bulk Actions
+### 3. Administrative Quick Actions (Pipeline Runs & Agent Processes)
 
-From the Pipeline Runs changelist dropdown, administrators can execute batch operations on selected runs:
-* **🔄 Tick Selected Runs**: Advances the state machine for active or halted runs, triggering the next pending DAG stage.
-* **▶️ Resume Selected Runs**: Resumes runs that were stopped at an intermediate stage (e.g. after human review of abstract screening results).
+From the **Pipeline Runs** changelist **Action** dropdown, administrators can execute batch operations on selected runs:
+
+| Quick Action | What It Does |
+| :--- | :--- |
+| **🚀 Launch/Advance Autonomous Pipeline (Current Settings)** | Starts or advances the selected pipeline run using the workspace's current `reprocess_existing` setting. |
+| **🔄 Launch Pipeline with Forced Reprocessing of Existing Papers (ON)** | Enables forced reprocessing and launches/advances the selected run across all existing workspace papers. |
+| **🔁 Repeat Run (Create & Launch New Copy)** | Clones the selected run's configuration into a new `PipelineRun` and launches it immediately (reusing cached PDFs/Markdown). |
+| **🔄 Repeat Run & Re-download / Reprocess All Documents** | Clones the selected run into a new `PipelineRun` and forces fresh PDF download, OCR, screening, and extraction for every paper. |
+| **▶️ Advance/Tick Selected Run(s)** | Triggers `run_pipeline_tick` to advance active or waiting runs to their next pending DAG stage. |
+| **⏸️ Pause Selected Run(s)** | Pauses active runs so no further DAG stages are dispatched until resumed. |
+| **▶️ Resume Selected Run(s)** | Resumes paused runs and dispatches the next pending stage. |
+| **⏹️ Abort Selected Run(s)** | Terminates active runs and marks them `aborted`. |
+| **🧟 Reap / Terminate Stale Zombie Runs** | Detects runs stuck in `running` without active worker heartbeats and marks them `failed` so workspace concurrency slots are freed. |
+
+From the **Research Agent Processes** changelist **Action** dropdown:
+
+| Quick Action | What It Does |
+| :--- | :--- |
+| **▶️ Advance/Tick Selected Agent(s)** | Manually triggers an orchestrator tick (`run_agent_process_tick`) for the selected agent process(es). |
+| **⏸️ Pause Selected Agent(s)** | Pauses the selected autonomous agent loop(s). |
+| **▶️ Resume Selected Agent(s)** | Resumes paused agent loop(s) and continues execution. |
+| **⏹️ Abort Selected Agent(s)** | Stops the selected agent process(es) and marks them `aborted`. |
+| **🧟 Reap / Terminate Stale Zombie Processes** | Cleans up stale agent processes stuck in `running` whose workers are no longer alive. |
 
 ---
 
-## 🔄 Rerunning Pipeline from a Specific Step Forward
+## 🔄 Component Runs: Quick Actions & Rerunning Specific Steps
 
-If you updated full-text criteria or adjusted an extraction schema, you don't need to re-scrape or re-download papers!
+In the Admin sidebar under **Component Runs**, you can inspect individual Celery stage tasks (`search`, `abstract_screening`, `pdf_download`, `ocr`, `full_text_screening`, `extraction`, `signal_score`, `reporting`) and use the following **Action** dropdown quick actions:
+
+| Quick Action | What It Does |
+| :--- | :--- |
+| **🔍 Check Celery Worker Liveness for Selected Runs** | Inspects active Celery workers to verify whether the selected component task IDs are currently alive and executing or orphaned. |
+| **💀 Terminate Ghost / Dead Tasks (Mark FAILED)** | Marks stuck `running` component runs whose Celery tasks are no longer active as `failed` so the pipeline can recover. |
+| **🧟 Reap / Terminate Stale Zombie Tasks** | Automatically detects and fails stale component runs that exceeded heartbeat/timeout thresholds without worker progress. |
+| **🔄 Rerun Pipeline from Selected Step Forward** | Resets the selected component run and all downstream DAG stages, then dispatches fresh Celery tasks from that step onward. |
+| **⚡ Re-execute only this single Component Task (Celery)** | Re-runs **only** the selected component task in isolation without resetting or triggering downstream stages. |
+| **🛑 Stop / Abort Selected Component Task(s) (Celery Revoke)** | Sends a Celery `revoke(..., terminate=True)` signal to cancel in-flight worker execution and marks the component run `aborted`. |
+
+### Step-by-Step: Rerunning from a Specific Step Forward
+If you updated full-text criteria or adjusted an extraction schema, you don't need to re-scrape or re-download papers:
 
 1. In the Admin sidebar, navigate to **Component Runs**.
 2. Select the component run where you want execution to restart from (e.g. `Full-Text Screening` or `Extraction`).

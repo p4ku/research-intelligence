@@ -214,7 +214,8 @@ def compute_paper_signal_score(
     pipeline_run: Optional[Any] = None,
     preloaded_extractions: Optional[list] = None,
     default_context: Optional[Dict[str, Any]] = None,
-    paper_metric: Optional[Any] = None
+    paper_metric: Optional[Any] = None,
+    defer_save: bool = False,
 ) -> Tuple[float, Dict[str, Any]]:
     """
     Computes the composite signal score for a Paper using the Workspace's sandboxed Python code.
@@ -275,7 +276,8 @@ def compute_paper_signal_score(
         metric.signal_score = score
         metric.signal_score_details = details
         metric.metrics_data = merged_metrics
-        metric.save(update_fields=['signal_score', 'signal_score_details', 'metrics_data'])
+        if not defer_save:
+            metric.save(update_fields=['signal_score', 'signal_score_details', 'metrics_data'])
 
     return score, details
 
@@ -356,6 +358,8 @@ def execute_signal_score_job(self, component_run_id: str, limit: Optional[int] =
     }
 
     evaluated_papers = []
+    metrics_to_bulk_update = []
+    seen_metric_ids = set()
     for paper in papers:
         try:
             paper_exts = extractions_by_paper.get(paper.id, [])
@@ -367,6 +371,7 @@ def execute_signal_score_job(self, component_run_id: str, limit: Optional[int] =
                     preloaded_extractions=paper_exts,
                     default_context=default_context,
                     paper_metric=paper_pm,
+                    defer_save=True,
                 )
             except TypeError:
                 res = compute_paper_signal_score(paper, pipeline_run=pipeline_run)
@@ -381,18 +386,26 @@ def execute_signal_score_job(self, component_run_id: str, limit: Optional[int] =
             metric = pm_by_paper.get(paper.id)
             if metric is None:
                 with transaction.atomic():
-                    metric, _ = PaperMetric.objects.get_or_create(
+                    metric, created = PaperMetric.objects.get_or_create(
                         paper=paper,
                         pipeline_run=pipeline_run,
                         workspace=workspace,
                         defaults={"signal_score": score, "signal_score_details": details_dict, "metrics_data": {}}
                     )
                     pm_by_paper[paper.id] = metric
-
-            if metric.signal_score != score or metric.signal_score_details != details_dict:
-                metric.signal_score = score
-                metric.signal_score_details = details_dict
-                metric.save(update_fields=['signal_score', 'signal_score_details'])
+                if not created and (metric.signal_score != score or metric.signal_score_details != details_dict):
+                    metric.signal_score = score
+                    metric.signal_score_details = details_dict
+                    if metric.id not in seen_metric_ids:
+                        seen_metric_ids.add(metric.id)
+                        metrics_to_bulk_update.append(metric)
+            else:
+                if metric.signal_score != score or metric.signal_score_details != details_dict:
+                    metric.signal_score = score
+                    metric.signal_score_details = details_dict
+                if metric.id not in seen_metric_ids:
+                    seen_metric_ids.add(metric.id)
+                    metrics_to_bulk_update.append(metric)
 
             scores_list.append(score)
             scored_count += 1
@@ -420,6 +433,13 @@ def execute_signal_score_job(self, component_run_id: str, limit: Optional[int] =
                 "signal_score": 0.0,
                 "error": str(e)
             })
+
+    if metrics_to_bulk_update:
+        PaperMetric.objects.bulk_update(
+            metrics_to_bulk_update,
+            ['signal_score', 'signal_score_details', 'metrics_data'],
+            batch_size=200,
+        )
 
     avg_score = float(sum(scores_list) / len(scores_list)) if scores_list else 0.0
     max_score = float(max(scores_list)) if scores_list else 0.0

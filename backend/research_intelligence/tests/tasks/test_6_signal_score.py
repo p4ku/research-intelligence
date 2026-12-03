@@ -181,6 +181,18 @@ class SignalScoreTaskTestCase(TestCase):
             f"Expected 0 standalone workspace SELECT queries (should be joined via select_related), got {len(workspace_selects)}: {workspace_selects}",
         )
 
+        papermetric_updates = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if 'UPDATE "research_intelligence_papermetric"' in q["sql"]
+            or 'UPDATE `research_intelligence_papermetric`' in q["sql"]
+        ]
+        self.assertLessEqual(
+            len(papermetric_updates),
+            1,
+            f"Expected at most 1 bulk UPDATE on PaperMetric across 6 papers, got {len(papermetric_updates)}: {papermetric_updates}",
+        )
+
 
 class ScorerSingleSourceOfTruthTests(TestCase):
     """

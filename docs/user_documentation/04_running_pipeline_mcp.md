@@ -151,7 +151,7 @@ To execute Stage 1 Search as a standalone step:
 | **1. Search & Ingestion** | ✅ Done (4.2s) | 50 papers discovered (ArXiv: 25, OpenAlex: 25) |
 | **2. Abstract Screening** | ✅ Done (18.1s)| 42 screened (18 passed, 24 rejected) |
 | **3. Parallel PDF Download**| ✅ Done (12.4s)| 18 PDFs stored (0 paywalled, SHA-256 cached) |
-| **4. Layout OCR Parsing** | ⏭️ Skipped | Direct multimodal Gemini 3.7 Flash active |
+| **4. Layout OCR Parsing** | ⏭️ Skipped | Direct multimodal Gemini 3.8 Flash (or OpenRouter) active |
 | **5. Full-Text Screening** | 🔄 In Progress | [██████░░░░░░] (12/18 items • 66.7%) |
 | **6. Dynamic Extraction** | ⏳ Pending | Awaiting full-text screening completion |
 | **7. Signal Score Ranking**| ⏳ Pending | Python scoring formula queued |

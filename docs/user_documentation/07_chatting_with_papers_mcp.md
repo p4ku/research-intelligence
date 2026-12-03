@@ -1,6 +1,6 @@
 # 💬 Guide 07: Interrogating & Chatting with Papers via MCP (Ask Paper & Knowledge Explorer)
 
-The **Schwarz Research Intelligence (SRI)** interactive paper exploration tool (`ask_paper`) turns ingested academic papers into dynamic, conversational scientific advisors powered by **Google Gemini 3.7 Flash**.
+The **Research Intelligence** interactive paper exploration tool (`ask_paper`) turns ingested academic papers into dynamic, conversational scientific advisors powered by **Google Gemini 3.8 Flash** (or configured OpenRouter models).
 
 ---
 

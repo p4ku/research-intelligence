@@ -1492,5 +1492,28 @@ class ScraperExtraNDaysTests(TestCase):
         self.assertNotIn(secret, joined)
         self.assertIn("api_key=***", joined)
 
+    def test_openalex_and_lens_download_file_log_transient_errors_as_warnings(self):
+        from research_intelligence.scrapers.openalex import OpenAlexScraperProvider
+        from research_intelligence.scrapers.lens import LensScraperProvider
+
+        cases = [
+            ("openalex", OpenAlexScraperProvider(), "research_intelligence.scrapers.openalex"),
+            ("lens", LensScraperProvider(api_key="dummy-lens-key"), "research_intelligence.scrapers.lens"),
+        ]
+        for label, provider, logger_name in cases:
+            with self.subTest(provider=label), \
+                 patch("research_intelligence.utils.url_guard.is_safe_external_url", return_value=True), \
+                 patch(
+                     "research_intelligence.utils.url_guard.safe_download_url",
+                     side_effect=RuntimeError("403 Client Error: Forbidden"),
+                 ) as mock_dl, \
+                 self.assertLogs(logger_name, level="WARNING") as cm:
+                with self.assertRaises(RuntimeError):
+                    provider.download_file("https://example.com/paper.pdf")
+            self.assertEqual(mock_dl.call_args.kwargs.get("timeout"), 20.0)
+            self.assertTrue(any(rec.levelname == "WARNING" for rec in cm.records))
+            self.assertFalse(any(rec.levelname == "ERROR" for rec in cm.records))
+            self.assertIn("Error downloading file from https://example.com/paper.pdf", "\n".join(cm.output))
+
 
 
