@@ -29,7 +29,7 @@ def _annotate_papers(papers_qs, pipeline_run: PipelineRun):
     ).prefetch_related('extractions', 'extractions__extraction_definition').order_by('-created_at'))
 
 
-def generate_executive_narrative_report(pipeline_run: PipelineRun) -> Dict[str, Any]:
+def generate_executive_narrative_report(pipeline_run: PipelineRun, component_run: Any = None) -> Dict[str, Any]:
     """
     Synthesizes a structured Systematic Literature Review (SLR) executive narrative report
     from all accepted papers, extractions, and composite signal scores.
@@ -79,6 +79,11 @@ def generate_executive_narrative_report(pipeline_run: PipelineRun) -> Dict[str, 
     # 2. Build or Synthesize Markdown Document
     custom_prompt = workspace.get_narrative_report_prompt() if workspace else None
     report_markdown = None
+    tokens_in = 0
+    tokens_out = 0
+    tokens_cached = 0
+    total_tokens = 0
+    llm_cost = 0.0
 
     if custom_prompt and accepted_papers:
         try:
@@ -168,12 +173,43 @@ def generate_executive_narrative_report(pipeline_run: PipelineRun) -> Dict[str, 
             llm_model = workspace.screening_llm_model or "google/gemini-3.8-flash"
 
             logger.info(f"🤖 Synthesizing custom Executive Narrative Report via LLM ({llm_model}) for {len(top_papers)} top papers...")
-            generated_text = llm_provider.generate(
+            gen_res = llm_provider.generate(
                 prompt=formatted_prompt,
                 system_instruction=system_instruction,
                 model=llm_model,
+                return_usage=True,
             )
-            if generated_text and generated_text.strip():
+            if isinstance(gen_res, tuple) and len(gen_res) == 2:
+                generated_text, raw_usage = gen_res
+                raw_usage = raw_usage or {}
+            else:
+                generated_text, raw_usage = gen_res, {}
+
+            tokens_in = int(raw_usage.get("prompt_tokens", 0) or 0)
+            tokens_out = int(raw_usage.get("candidates_tokens", 0) or 0)
+            tokens_cached = int(raw_usage.get("cached_tokens", 0) or 0)
+            total_tokens = int(raw_usage.get("total_tokens", 0) or (tokens_in + tokens_out))
+            if total_tokens > 0 and workspace:
+                from decimal import Decimal
+                cost = workspace.record_token_usage(
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    tokens_cached=tokens_cached,
+                    model_name=llm_model,
+                    operation_type="reporting",
+                    user=pipeline_run.triggered_by,
+                    pipeline_run_id=str(pipeline_run.id),
+                    component_run_id=str(component_run.id) if component_run else None,
+                )
+                llm_cost = float(cost)
+                pipeline_run.refresh_from_db()
+                pipeline_run.tokens_in = (pipeline_run.tokens_in or 0) + tokens_in
+                pipeline_run.tokens_out = (pipeline_run.tokens_out or 0) + tokens_out
+                pipeline_run.tokens_consumed = (pipeline_run.tokens_consumed or 0) + total_tokens
+                pipeline_run.usd_cost = (pipeline_run.usd_cost or Decimal('0.0000')) + cost
+                pipeline_run.save(update_fields=['tokens_in', 'tokens_out', 'tokens_consumed', 'usd_cost'])
+
+            if isinstance(generated_text, str) and generated_text.strip():
                 report_markdown = generated_text.strip()
                 logger.info("✅ Custom Executive Narrative Report successfully synthesized by LLM.")
         except Exception as e:
@@ -268,6 +304,11 @@ def generate_executive_narrative_report(pipeline_run: PipelineRun) -> Dict[str, 
         "title": report_title,
         "storage_path": target_storage_path,
         "characters_count": len(report_markdown),
+        "tokens_in": tokens_in,
+        "tokens_cached": tokens_cached,
+        "tokens_out": tokens_out,
+        "tokens_consumed": total_tokens,
+        "usd_cost": llm_cost,
     }
 
 

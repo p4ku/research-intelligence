@@ -332,6 +332,28 @@ class ApiEndpointOptimizationsTestCase(TestCase):
         ]
         self.assertEqual(len(papermetric_queries), 1, "PaperMetric should be queried exactly once in edition_detail")
 
+        # 1b. Assert no N+1 queries to PaperComment or Workspace across 3 surfaced papers
+        papercomment_queries = [
+            q['sql'] for q in ctx.captured_queries
+            if 'from "research_intelligence_papercomment"' in q['sql'].lower()
+            or 'from `research_intelligence_papercomment`' in q['sql'].lower()
+        ]
+        self.assertLessEqual(
+            len(papercomment_queries),
+            1,
+            f"PaperComment should be batch-fetched at most once, got {len(papercomment_queries)}",
+        )
+        workspace_queries = [
+            q['sql'] for q in ctx.captured_queries
+            if 'from "research_intelligence_workspace"' in q['sql'].lower()
+            or 'from `research_intelligence_workspace`' in q['sql'].lower()
+        ]
+        self.assertLessEqual(
+            len(workspace_queries),
+            2,
+            f"Workspace should not be queried per paper (N+1), got {len(workspace_queries)}",
+        )
+
         # 2. Assert no DATE(completed_at) full table scan in captured SQL
         for q in ctx.captured_queries:
             sql = q['sql'].lower()

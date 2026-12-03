@@ -675,6 +675,18 @@ class APIKeyAdminTestCase(TestCase):
         self.assertContains(response, "⚡ Generate & Show New Secret")
         self.assertContains(response, "New Secret Key")
 
+    def test_non_admin_username_superuser_can_view_apikey_changelist(self):
+        other_super = User.objects.create_superuser(
+            username="sabina",
+            email="sabina@example.com",
+            password="pw",
+        )
+        self.client.force_login(other_super)
+        url = reverse('admin:research_intelligence_apikey_changelist')
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Test Key")
+
     def test_admin_save_custom_secret(self):
         url = reverse('admin:research_intelligence_apikey_change', args=[self.api_key.id])
         data = {
@@ -723,7 +735,10 @@ class APIKeyAdminTestCase(TestCase):
         messages = list(response.context['messages'])
         self.assertTrue(any("Successfully generated a new secret for API Key" in str(m) for m in messages))
 
-    def test_apikey_admin_hidden_for_non_admin_username(self):
+    def test_apikey_admin_visible_for_superusers_hidden_for_non_superusers(self):
+        from django.contrib.auth.models import Permission
+        from django.contrib.contenttypes.models import ContentType
+
         other_superuser = User.objects.create_superuser(
             username="piotr",
             email="piotr@example.com",
@@ -731,7 +746,20 @@ class APIKeyAdminTestCase(TestCase):
         )
         self.client.force_login(other_superuser)
         changelist_url = reverse('admin:research_intelligence_apikey_changelist')
-        self.assertEqual(self.client.get(changelist_url).status_code, 403)
+        self.assertEqual(self.client.get(changelist_url).status_code, 200)
         gen_url = reverse('admin:generate-apikey-secret', args=[self.api_key.id])
+        self.assertEqual(self.client.get(gen_url, follow=True).status_code, 200)
+
+        staff_user = User.objects.create_user(
+            username="staff_only",
+            email="staff@example.com",
+            password="password123",
+            is_staff=True,
+            is_superuser=False,
+        )
+        ct = ContentType.objects.get_for_model(APIKey)
+        staff_user.user_permissions.add(*Permission.objects.filter(content_type=ct))
+        self.client.force_login(staff_user)
+        self.assertEqual(self.client.get(changelist_url).status_code, 403)
         self.assertEqual(self.client.get(gen_url).status_code, 403)
 

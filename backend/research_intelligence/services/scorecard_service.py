@@ -176,6 +176,7 @@ def build_single_scored_paper(
     paper_data: dict = None,
     request=None,
     is_detail: bool = True,
+    preloaded_comments: list = None,
 ) -> dict:
     """
     Builds the dictionary representation of a single ScoredPaper matching frontend schema.
@@ -458,7 +459,12 @@ def build_single_scored_paper(
     created_at_str = dt.isoformat() if (hasattr(dt, 'tzinfo') and dt.tzinfo) else (dt.isoformat() + "Z")
 
     messages_payload = (
-        get_paper_messages_payload(paper, target_pr_id=target_pr_id, request=request)
+        get_paper_messages_payload(
+            paper,
+            target_pr_id=target_pr_id,
+            request=request,
+            preloaded_comments=preloaded_comments,
+        )
         if is_detail else []
     )
 

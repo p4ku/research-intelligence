@@ -62,10 +62,16 @@ class ReportingNode(BaseWorkflowNode):
         metrics = dict(comp_run.metrics or {})
         comp_run.started_at = comp_run.started_at or timezone.now()
         try:
-            res = generate_executive_narrative_report(pipeline_run)
+            res = generate_executive_narrative_report(pipeline_run, component_run=comp_run)
             metrics["report_generated"] = res.get("success", True)
             metrics["report_id"] = res.get("report_id")
             metrics["storage_path"] = res.get("storage_path")
+            if res.get("tokens_consumed", 0) > 0:
+                metrics["tokens_in"] = res.get("tokens_in", 0)
+                metrics["tokens_cached"] = res.get("tokens_cached", 0)
+                metrics["tokens_out"] = res.get("tokens_out", 0)
+                metrics["tokens_consumed"] = res.get("tokens_consumed", 0)
+                metrics["usd_cost"] = res.get("usd_cost", 0.0)
             comp_run.metrics = metrics
             comp_run.output_data = res
             comp_run.status = "completed"

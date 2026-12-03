@@ -229,3 +229,18 @@ class ActivityLogsTestCase(TestCase):
         )
         self.assertEqual(log6.workspace, self.workspace)
         self.assertEqual(log6.workspace_name, "Audit Target Workspace")
+
+    def test_log_action_stdout_omits_email_and_logs_user_id(self):
+        """Verify UserActivityLog.log_action() logs technical user_id instead of PII email/username to stdout."""
+        with self.assertLogs("research_intelligence.models.audit", level="INFO") as cm:
+            UserActivityLog.log_action(
+                user=self.user,
+                workspace=self.workspace,
+                interface="rest_api",
+                action_name="POST /api/auth/login/",
+                status="success",
+            )
+        log_output = "\n".join(cm.output)
+        self.assertIn(f"User ID: {self.user.pk}", log_output)
+        self.assertNotIn(self.user.email, log_output)
+        self.assertNotIn(self.user.username, log_output)

@@ -144,9 +144,15 @@ def _run_single_extraction_impl(paper, definition, workspace):
 
             p_tok = raw_usage.get("prompt_tokens", 0) or 0
             c_tok = raw_usage.get("candidates_tokens", 0) or 0
+            cached_tok = raw_usage.get("cached_tokens", 0) or 0
             t_tok = raw_usage.get("total_tokens", 0) or (p_tok + c_tok)
 
-            usage = {"tokens_in": p_tok, "tokens_out": c_tok, "total_tokens": t_tok}
+            usage = {
+                "tokens_in": p_tok,
+                "tokens_out": c_tok,
+                "tokens_cached": cached_tok,
+                "total_tokens": t_tok,
+            }
 
             fields_dict = {}
             if isinstance(response_data, dict):
@@ -463,6 +469,7 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
         failed_count = 0
         total_prompt_tokens = 0
         total_candidates_tokens = 0
+        total_cached_tokens = 0
         total_tokens = 0
         tokens_by_model = {}
         extractions_summary = []
@@ -512,7 +519,7 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
 
         def _record_result(res):
             nonlocal succeeded_count, failed_count
-            nonlocal total_prompt_tokens, total_candidates_tokens, total_tokens
+            nonlocal total_prompt_tokens, total_candidates_tokens, total_cached_tokens, total_tokens
 
             if res.get("success"):
                 succeeded_count += 1
@@ -520,17 +527,20 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
                 duration_sec = res.get("duration_seconds", 0.0)
                 p_tok = usage.get("tokens_in", 0)
                 c_tok = usage.get("tokens_out", 0)
+                cached_tok = usage.get("tokens_cached", 0) or 0
                 t_tok = usage.get("total_tokens", 0) or (p_tok + c_tok)
 
                 total_prompt_tokens += p_tok
                 total_candidates_tokens += c_tok
+                total_cached_tokens += cached_tok
                 total_tokens += t_tok
 
                 used_model = res.get("llm_model") or getattr(workspace, 'screening_llm_model', 'google/gemini-3.8-flash')
                 if used_model not in tokens_by_model:
-                    tokens_by_model[used_model] = {"tokens_in": 0, "tokens_out": 0}
+                    tokens_by_model[used_model] = {"tokens_in": 0, "tokens_out": 0, "tokens_cached": 0}
                 tokens_by_model[used_model]["tokens_in"] += p_tok
                 tokens_by_model[used_model]["tokens_out"] += c_tok
+                tokens_by_model[used_model]["tokens_cached"] += cached_tok
 
                 extractions_summary.append({
                     "paper_id": res.get("paper_id"),
@@ -543,6 +553,7 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
                     "tokens": {
                         "tokens_in": p_tok,
                         "tokens_out": c_tok,
+                        "tokens_cached": cached_tok,
                         "total_tokens": t_tok
                     },
                     "fields_extracted": res.get("extracted_fields_count", 0)
@@ -651,7 +662,15 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
 
         if tokens_by_model:
             cost = sum(
-                (calculate_llm_cost(m_name, m_usage["tokens_in"], m_usage["tokens_out"]) for m_name, m_usage in tokens_by_model.items()),
+                (
+                    calculate_llm_cost(
+                        m_name,
+                        m_usage["tokens_in"],
+                        m_usage["tokens_out"],
+                        tokens_cached=m_usage.get("tokens_cached", 0),
+                    )
+                    for m_name, m_usage in tokens_by_model.items()
+                ),
                 Decimal('0.0000')
             )
             primary_model_used = next(iter(tokens_by_model.keys())) if len(tokens_by_model) == 1 else ", ".join(tokens_by_model.keys())
@@ -661,7 +680,12 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
                 if active_definitions and getattr(active_definitions[0], 'llm_model', None)
                 else workspace.screening_llm_model
             )
-            cost = calculate_llm_cost(fallback_model, total_prompt_tokens, total_candidates_tokens)
+            cost = calculate_llm_cost(
+                fallback_model,
+                total_prompt_tokens,
+                total_candidates_tokens,
+                tokens_cached=total_cached_tokens,
+            )
             primary_model_used = fallback_model
 
         component_run.metrics = {
@@ -674,6 +698,7 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
             "failed": failed_count,
             "tokens_in": total_prompt_tokens,
             "tokens_out": total_candidates_tokens,
+            "tokens_cached": total_cached_tokens,
             "total_tokens": total_tokens,
             "usd_cost": float(cost),
             "total_duration_seconds": job_duration_sec,
@@ -723,6 +748,7 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
                 workspace.record_token_usage(
                     tokens_in=m_usage["tokens_in"],
                     tokens_out=m_usage["tokens_out"],
+                    tokens_cached=m_usage.get("tokens_cached", 0),
                     model_name=m_name,
                     operation_type="extraction",
                     user=pipeline_run.triggered_by,
@@ -733,6 +759,7 @@ def execute_extraction_job(self, component_run_id: str, limit: int = None, max_w
             workspace.record_token_usage(
                 tokens_in=total_prompt_tokens,
                 tokens_out=total_candidates_tokens,
+                tokens_cached=total_cached_tokens,
                 model_name=workspace.screening_llm_model,
                 operation_type="extraction",
                 user=pipeline_run.triggered_by,

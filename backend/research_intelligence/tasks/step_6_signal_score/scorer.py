@@ -322,9 +322,13 @@ def execute_signal_score_job(self, component_run_id: str, limit: Optional[int] =
 
     comp_run.save(update_fields=['status', 'started_at', 'completed_at', 'error_message', 'input_params'])
 
-    # Query all papers that passed screening
+    # Query all papers that passed screening (select_related workspace to avoid N+1 queries)
     accepted_statuses = ['accepted', 'full_text_passed', 'abstract_passed']
-    papers_qs = pipeline_run.get_papers(screening_status=accepted_statuses).order_by('-created_at')
+    papers_qs = (
+        pipeline_run.get_papers(screening_status=accepted_statuses)
+        .select_related('workspace')
+        .order_by('-created_at')
+    )
 
     if limit and limit > 0:
         papers = list(papers_qs[:limit])
@@ -353,7 +357,6 @@ def execute_signal_score_job(self, component_run_id: str, limit: Optional[int] =
 
     evaluated_papers = []
     for paper in papers:
-        close_old_connections()
         try:
             paper_exts = extractions_by_paper.get(paper.id, [])
             paper_pm = pm_by_paper.get(paper.id)

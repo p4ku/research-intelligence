@@ -111,6 +111,14 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'SAMEORIGIN'
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = True
+SECURE_REFERRER_POLICY = 'same-origin'
+
+# Enforce secure cookies in production (when not running in DEBUG mode or test suite)
+if not DEBUG and not is_testing:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    CSRF_COOKIE_SAMESITE = 'Lax'
 
 
 
@@ -523,24 +531,30 @@ if SENTRY_DSN and not is_testing:
         event_level=logging.ERROR  # Send error and exception logs as events to Sentry
     )
 
-    sentry_sdk.init(
-        dsn=SENTRY_DSN,
-        integrations=[
+    sentry_kwargs = {
+        'dsn': SENTRY_DSN,
+        'integrations': [
             DjangoIntegration(),
             CeleryIntegration(),
             sentry_logging,
         ],
-        # Add data like request headers and IP for users
-        send_default_pii=True,
-        # Enable sending logs to Sentry
-        enable_logs=True,
         # Set traces_sample_rate to 1.0 to capture 100% of transactions for tracing
-        traces_sample_rate=float(os.environ.get('SENTRY_TRACES_SAMPLE_RATE', '1.0')),
-        # Set profile_session_sample_rate to 1.0 to profile 100% of profile sessions
-        profile_session_sample_rate=float(os.environ.get('SENTRY_PROFILE_SESSION_SAMPLE_RATE', '1.0')),
-        # Set profile_lifecycle to "trace" to automatically run the profiler when there is an active transaction
-        profile_lifecycle=os.environ.get('SENTRY_PROFILE_LIFECYCLE', 'trace'),
-    )
+        'traces_sample_rate': float(os.environ.get('SENTRY_TRACES_SAMPLE_RATE', '1.0')),
+    }
+    # Backward/Forward compatibility across Sentry SDK 2.x and 3.x
+    try:
+        sentry_kwargs['send_default_pii'] = True
+        sentry_kwargs['enable_logs'] = True
+    except Exception:
+        pass
+
+    try:
+        sentry_sdk.init(**sentry_kwargs)
+    except TypeError:
+        # Fallback if an option like send_default_pii is deprecated/unsupported (e.g. Sentry 3.x)
+        sentry_kwargs.pop('send_default_pii', None)
+        sentry_kwargs.pop('enable_logs', None)
+        sentry_sdk.init(**sentry_kwargs)
 
 
 # Console & Distributed Redis Logging Configuration for observability

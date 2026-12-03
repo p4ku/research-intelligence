@@ -73,26 +73,40 @@ class GeminiOCRProvider(BaseOCRProvider):
             cleaned = "\n".join(lines).strip()
         return cleaned
 
-    def convert(self, file_path: str, title: str = "Extracted Document", output_format: str = "markdown") -> str:
+    def convert_with_usage(
+        self, file_path: str, title: str = "Extracted Document", output_format: str = "markdown"
+    ) -> tuple[str, dict]:
         logger.info(f"Using Gemini OCR ({self.model_name}) to extract layout from {file_path} (Format: {output_format})")
-        
+
         is_html = output_format.lower() == "html"
         system_instruction = GEMINI_OCR_SYSTEM_INSTRUCTION_HTML if is_html else GEMINI_OCR_SYSTEM_INSTRUCTION_MD
         title_header = f"<h1>{title}</h1>\n\n" if is_html else f"# {title}\n\n"
-        
+
         prompt = (
             f"Please transcribe and convert the attached PDF document '{title}' into complete {'semantic HTML' if is_html else 'Markdown'}. "
             f"Preserve all section titles, paragraphs, tables, formulas, and references."
         )
-        
+
         gemini_text = ""
+        usage = {"tokens_in": 0, "tokens_out": 0, "tokens_cached": 0, "total_tokens": 0}
         try:
-            res = self.provider.generate(
+            gen_res = self.provider.generate(
                 prompt=prompt,
                 system_instruction=system_instruction,
                 pdf_path=file_path,
-                model=self.model_name
+                model=self.model_name,
+                return_usage=True,
             )
+            if isinstance(gen_res, tuple) and len(gen_res) == 2:
+                res, raw_usage = gen_res
+                raw_usage = raw_usage or {}
+                p_tok = int(raw_usage.get("prompt_tokens", 0) or 0)
+                c_tok = int(raw_usage.get("candidates_tokens", 0) or 0)
+                cached_tok = int(raw_usage.get("cached_tokens", 0) or 0)
+                t_tok = int(raw_usage.get("total_tokens", 0) or (p_tok + c_tok))
+                usage = {"tokens_in": p_tok, "tokens_out": c_tok, "tokens_cached": cached_tok, "total_tokens": t_tok}
+            else:
+                res = gen_res
             if isinstance(res, str):
                 gemini_text = res
             elif isinstance(res, dict) and "text" in res:
@@ -123,4 +137,8 @@ class GeminiOCRProvider(BaseOCRProvider):
             img_section_header = "<h2>Document Figures & Images</h2>\n\n" if is_html else "\n\n## Document Figures & Images\n\n"
             final_output += "\n\n" + img_section_header + images_html_or_md
 
+        return final_output, usage
+
+    def convert(self, file_path: str, title: str = "Extracted Document", output_format: str = "markdown") -> str:
+        final_output, _ = self.convert_with_usage(file_path, title=title, output_format=output_format)
         return final_output

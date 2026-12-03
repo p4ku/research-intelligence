@@ -153,11 +153,13 @@ def screen_abstract(paper_id, workspace_id, workspace_obj=None, paper_obj=None, 
 
             p_tok = raw_usage.get("prompt_tokens", 0) or 0
             c_tok = raw_usage.get("candidates_tokens", 0) or 0
+            cached_tok = raw_usage.get("cached_tokens", 0) or 0
             t_tok = raw_usage.get("total_tokens", 0) or (p_tok + c_tok)
 
             usage = {
                 "tokens_in": p_tok,
                 "tokens_out": c_tok,
+                "tokens_cached": cached_tok,
                 "total_tokens": t_tok
             }
 
@@ -303,6 +305,7 @@ def execute_screening_job(self, component_run_id: str, limit: int = None, max_wo
         failed_count = 0
         total_prompt_tokens = 0
         total_candidates_tokens = 0
+        total_cached_tokens = 0
         total_tokens = 0
         papers_summary = []
 
@@ -310,7 +313,7 @@ def execute_screening_job(self, component_run_id: str, limit: int = None, max_wo
 
         def _record_result(paper, res):
             nonlocal passed_count, rejected_count, withdrawn_count, failed_count
-            nonlocal total_prompt_tokens, total_candidates_tokens, total_tokens
+            nonlocal total_prompt_tokens, total_candidates_tokens, total_cached_tokens, total_tokens
 
             title_snippet = paper.title[:50] if paper.title else "Untitled"
             if res.get("success"):
@@ -319,10 +322,12 @@ def execute_screening_job(self, component_run_id: str, limit: int = None, max_wo
                 duration_sec = res.get("duration_seconds", 0.0)
                 p_tok = usage.get("tokens_in", 0)
                 c_tok = usage.get("tokens_out", 0)
+                cached_tok = usage.get("tokens_cached", 0) or 0
                 t_tok = usage.get("total_tokens", 0) or (p_tok + c_tok)
 
                 total_prompt_tokens += p_tok
                 total_candidates_tokens += c_tok
+                total_cached_tokens += cached_tok
                 total_tokens += t_tok
 
                 if status == "abstract_passed":
@@ -346,6 +351,7 @@ def execute_screening_job(self, component_run_id: str, limit: int = None, max_wo
                     "tokens": {
                         "tokens_in": p_tok,
                         "tokens_out": c_tok,
+                        "tokens_cached": cached_tok,
                         "total_tokens": t_tok
                     },
                     "reasoning": res.get("reasoning"),
@@ -427,7 +433,12 @@ def execute_screening_job(self, component_run_id: str, limit: int = None, max_wo
         from decimal import Decimal
         from ...llm_providers.pricing import calculate_llm_cost
 
-        cost = calculate_llm_cost(workspace.screening_llm_model, total_prompt_tokens, total_candidates_tokens)
+        cost = calculate_llm_cost(
+            workspace.screening_llm_model,
+            total_prompt_tokens,
+            total_candidates_tokens,
+            tokens_cached=total_cached_tokens,
+        )
 
         component_run.metrics = {
             "model_used": workspace.screening_llm_model,
@@ -439,6 +450,7 @@ def execute_screening_job(self, component_run_id: str, limit: int = None, max_wo
             "failed": failed_count,
             "tokens_in": total_prompt_tokens,
             "tokens_out": total_candidates_tokens,
+            "tokens_cached": total_cached_tokens,
             "total_tokens": total_tokens,
             "usd_cost": float(cost),
             "total_duration_seconds": job_duration_sec,
@@ -490,6 +502,7 @@ def execute_screening_job(self, component_run_id: str, limit: int = None, max_wo
         workspace.record_token_usage(
             tokens_in=total_prompt_tokens,
             tokens_out=total_candidates_tokens,
+            tokens_cached=total_cached_tokens,
             model_name=workspace.screening_llm_model,
             operation_type="abstract_screening",
             user=pipeline_run.triggered_by,

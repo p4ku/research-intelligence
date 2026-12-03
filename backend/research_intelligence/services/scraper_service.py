@@ -20,6 +20,7 @@ def preview_search_query(
     n_last_days: Optional[int] = None,
     api_key: Optional[str] = None,
     workspace_id: Optional[str] = None,
+    extra_n_days: int = 0,
 ) -> Dict[str, Any]:
     """
     Executes a live search query against a scientific provider (arXiv, OpenAlex, Lens.org, Google Patents)
@@ -40,7 +41,10 @@ def preview_search_query(
             pass
 
     effective_n = n_last_days if n_last_days is not None else 7
+    effective_extra = max(0, int(extra_n_days)) if extra_n_days is not None else 0
     prov_kwargs = {"n_last_days": effective_n}
+    if effective_extra > 0:
+        prov_kwargs["extra_n_days"] = effective_extra
     if api_key:
         prov_kwargs["api_key"] = api_key
     if workspace_id:
@@ -65,6 +69,7 @@ def preview_search_query(
         "start_date": start_date,
         "end_date": end_date,
         "n_last_days": effective_n,
+        "extra_n_days": effective_extra,
         "total_results": len(results),
         "papers": results
     }

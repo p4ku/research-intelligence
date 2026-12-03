@@ -34,7 +34,7 @@ class ScraperSerializer(serializers.ModelSerializer):
         model = Scraper
         fields = [
             'id', 'workspace', 'provider', 'search_query', 'limit', 'sort_by',
-            'sort_order', 'n_last_days', 'is_active', 'api_key', 'has_api_key', 'created_at'
+            'sort_order', 'n_last_days', 'extra_n_days', 'is_active', 'api_key', 'has_api_key', 'created_at'
         ]
 
 class ExtractionDefinitionSerializer(serializers.ModelSerializer):
@@ -256,6 +256,7 @@ class WorkspaceSerializer(serializers.ModelSerializer):
             for sc in scrapers_data:
                 if isinstance(sc, dict) and sc.get('provider') and sc.get('search_query'):
                     n_days = sc.get('n_last_days')
+                    extra_days = sc.get('extra_n_days')
                     Scraper.objects.create(
                         workspace=workspace,
                         provider=sc.get('provider'),
@@ -264,6 +265,7 @@ class WorkspaceSerializer(serializers.ModelSerializer):
                         sort_by=sc.get('sort_by', 'relevance'),
                         sort_order=sc.get('sort_order', 'desc'),
                         n_last_days=n_days if n_days is not None else 7,
+                        extra_n_days=max(0, int(extra_days)) if extra_days is not None else 0,
                         is_active=bool(sc.get('is_active', True)),
                     )
 

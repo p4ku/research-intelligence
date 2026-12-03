@@ -210,7 +210,33 @@ def get_default_placeholder_messages(paper, target_pr_id=None) -> list[dict]:
     ]
 
 
-def get_paper_messages_payload(paper, target_pr_id=None, request=None) -> list[dict]:
+def prefetch_paper_comments_map(paper_ids, workspace_id, target_pr_id=None) -> dict:
+    """
+    Batch-fetches PaperComment objects for all given paper_ids in a single query
+    (plus reaction prefetches), returning {paper_id: [PaperComment, ...]}.
+    """
+    if not paper_ids:
+        return {}
+
+    run_filter = Q(pipeline_run__isnull=True)
+    if target_pr_id and str(target_pr_id).lower() not in ('undefined', 'null', ''):
+        run_filter |= Q(pipeline_run_id=target_pr_id)
+
+    comments_qs = (
+        PaperComment.objects.filter(paper_id__in=paper_ids, workspace_id=workspace_id, is_deleted=False)
+        .filter(run_filter)
+        .select_related('user', 'resolved_by')
+        .prefetch_related('reactions__user')
+        .order_by('created_at', 'id')
+    )
+
+    comments_map = {pid: [] for pid in paper_ids}
+    for comment in comments_qs:
+        comments_map.setdefault(comment.paper_id, []).append(comment)
+    return comments_map
+
+
+def get_paper_messages_payload(paper, target_pr_id=None, request=None, preloaded_comments=None) -> list[dict]:
     """
     Fetches real PaperComment objects for the given paper within its workspace,
     scoped either to the run or cross-run (pipeline_run is None),
@@ -222,22 +248,25 @@ def get_paper_messages_payload(paper, target_pr_id=None, request=None) -> list[d
     if not paper or not paper.id:
         return []
 
-    # Filter comments for this paper:
-    # 1. Matches paper and workspace
-    # 2. pipeline_run is None (cross-run comments) OR pipeline_run == target_pr_id
-    run_filter = Q(pipeline_run__isnull=True)
-    if target_pr_id and str(target_pr_id).lower() not in ('undefined', 'null', ''):
-        run_filter |= Q(pipeline_run_id=target_pr_id)
+    if preloaded_comments is not None:
+        comments = list(preloaded_comments)
+    else:
+        # Filter comments for this paper:
+        # 1. Matches paper and workspace
+        # 2. pipeline_run is None (cross-run comments) OR pipeline_run == target_pr_id
+        run_filter = Q(pipeline_run__isnull=True)
+        if target_pr_id and str(target_pr_id).lower() not in ('undefined', 'null', ''):
+            run_filter |= Q(pipeline_run_id=target_pr_id)
 
-    comments_qs = (
-        PaperComment.objects.filter(paper=paper, workspace=paper.workspace, is_deleted=False)
-        .filter(run_filter)
-        .select_related('user', 'resolved_by')
-        .prefetch_related('reactions__user')
-        .order_by('created_at', 'id')  # oldest on top, newest at bottom
-    )
+        comments_qs = (
+            PaperComment.objects.filter(paper=paper, workspace=paper.workspace, is_deleted=False)
+            .filter(run_filter)
+            .select_related('user', 'resolved_by')
+            .prefetch_related('reactions__user')
+            .order_by('created_at', 'id')  # oldest on top, newest at bottom
+        )
+        comments = list(comments_qs)
 
-    comments = list(comments_qs)
     if not comments:
         return get_default_placeholder_messages(paper, target_pr_id=target_pr_id)
 

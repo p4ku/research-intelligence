@@ -20,8 +20,8 @@ class OpenAlexScraperProvider(BaseScraperProvider):
 
     MAX_QUERY_CHARS = 1350  # OpenAlex proxy enforces a hard 1500-char limit on `search`
 
-    def __init__(self, n_last_days: int = 7, api_key: str | None = None):
-        super().__init__(n_last_days=n_last_days)
+    def __init__(self, n_last_days: int = 7, api_key: str | None = None, extra_n_days: int = 0):
+        super().__init__(n_last_days=n_last_days, extra_n_days=extra_n_days)
         self.api_key = api_key or os.environ.get("OPENALEX_API_KEY", "").strip() or None
 
     @classmethod

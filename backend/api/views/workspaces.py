@@ -716,7 +716,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                 if sort_param.startswith('dim:'):
                     target_dim_key = sort_param[4:].strip().lower()
                     all_surfaced_metrics = list(
-                        surfaced_qs.select_related('paper')
+                        surfaced_qs.select_related('paper', 'paper__workspace')
                         .order_by(db_models.F('signal_score').desc(nulls_last=True), '-created_at')
                     )
                     total_surfaced = len(all_surfaced_metrics)
@@ -734,7 +734,11 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                             extractions_map.setdefault(ext.paper_id, []).append(ext)
                         _enrich_definitions_from_exts(exts)
 
+                    from api.serializers.comments import prefetch_paper_comments_map
                     from research_intelligence.services.scorecard_service import build_single_scored_paper
+                    comments_map = prefetch_paper_comments_map(
+                        surfaced_paper_ids, workspace.id, target_pr_id=run.id
+                    )
 
                     all_scored = []
                     for pm in all_surfaced_metrics:
@@ -746,6 +750,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                             metrics_list=[pm],
                             extractions_list=extractions_map.get(pm.paper.id, []),
                             request=request,
+                            preloaded_comments=comments_map.get(pm.paper.id, []),
                         )
                         sp['screening_status'] = pm.screening_status
                         sp['signal_score'] = pm.signal_score
@@ -782,7 +787,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                         order_expr = (db_models.F('signal_score').desc(nulls_last=True), '-created_at')
 
                     paged_surfaced_metrics = list(
-                        surfaced_qs.select_related('paper').order_by(*order_expr)[start:end]
+                        surfaced_qs.select_related('paper', 'paper__workspace').order_by(*order_expr)[start:end]
                     )
                     if start == 0 and len(paged_surfaced_metrics) < page_size:
                         total_surfaced = len(paged_surfaced_metrics)
@@ -843,7 +848,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                 unpaginated_order = (db_models.F('signal_score').desc(nulls_last=True), '-created_at')
 
             all_metrics = list(
-                unpaginated_qs.select_related('paper').order_by(*unpaginated_order)
+                unpaginated_qs.select_related('paper', 'paper__workspace').order_by(*unpaginated_order)
             )
             surfaced_metrics = []
             paged_excluded_metrics = []
@@ -906,7 +911,11 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                     extractions_map.setdefault(ext.paper_id, []).append(ext)
                 _enrich_definitions_from_exts(exts)
 
+            from api.serializers.comments import prefetch_paper_comments_map
             from research_intelligence.services.scorecard_service import build_single_scored_paper
+            comments_map = prefetch_paper_comments_map(
+                surfaced_paper_ids, workspace.id, target_pr_id=run.id
+            )
 
             for pm in paged_surfaced_metrics:
                 sp = build_single_scored_paper(
@@ -917,6 +926,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                     metrics_list=[pm],
                     extractions_list=extractions_map.get(pm.paper.id, []),
                     request=request,
+                    preloaded_comments=comments_map.get(pm.paper.id, []),
                 )
                 sp['screening_status'] = pm.screening_status
                 sp['signal_score'] = pm.signal_score

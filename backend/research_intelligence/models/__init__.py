@@ -31,6 +31,7 @@ from .report import (
 from .audit import (
     UserActivityLog,
     LLMUsageRecord,
+    DailyExchangeRate,
 )
 from .schedule import (
     WorkflowSchedule,
@@ -65,6 +66,7 @@ __all__ = [
     "NarrativeReport",
     "UserActivityLog",
     "LLMUsageRecord",
+    "DailyExchangeRate",
     "PaperChatSession",
     "PaperChatMessage",
     "Star",

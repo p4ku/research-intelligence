@@ -204,6 +204,7 @@ def serialize_workspace_configuration(workspace: Workspace) -> dict:
                 "sort_by": sc.sort_by,
                 "sort_order": sc.sort_order,
                 "n_last_days": sc.n_last_days,
+                "extra_n_days": sc.extra_n_days,
                 "is_active": sc.is_active,
             }
             for sc in workspace.scrapers.all().order_by("provider", "search_query")
@@ -389,11 +390,13 @@ def import_workspace_configuration_bundle(
             sc_provider = sc_data["provider"].strip().lower()
             sc_query = sc_data["search_query"].strip()
             n_days = sc_data.get("n_last_days")
+            extra_days = sc_data.get("extra_n_days")
             sc_fields = {
                 "limit": sc_data.get("limit", 50),
                 "sort_by": sc_data.get("sort_by", "relevance"),
                 "sort_order": sc_data.get("sort_order", "desc"),
                 "n_last_days": n_days if n_days is not None else 7,
+                "extra_n_days": max(0, int(extra_days)) if extra_days is not None else 0,
                 "is_active": bool(sc_data.get("is_active", True)),
             }
             existing_sc = ws.scrapers.filter(provider=sc_provider, search_query=sc_query).first()

@@ -110,10 +110,22 @@ def run_ocr_conversion(paper_id, output_format="markdown", paper_obj=None):
         # 2. Extract text using configured OCR Provider with retries
         max_attempts = 3
         converted_content = None
+        ocr_usage = {"tokens_in": 0, "tokens_out": 0, "tokens_cached": 0, "total_tokens": 0}
+        used_model_name = ocr_provider_name
         for attempt in range(1, max_attempts + 1):
             try:
                 provider = get_ocr_provider(ocr_provider_name)
-                converted_content = provider.convert(temp_pdf_path, title=paper.title, output_format=output_format)
+                used_model_name = getattr(provider, "model_name", ocr_provider_name)
+                if callable(getattr(type(provider), "convert_with_usage", None)):
+                    res_pair = provider.convert_with_usage(
+                        temp_pdf_path, title=paper.title, output_format=output_format
+                    )
+                    if isinstance(res_pair, tuple) and len(res_pair) == 2:
+                        converted_content, ocr_usage = res_pair
+                    else:
+                        converted_content = res_pair
+                else:
+                    converted_content = provider.convert(temp_pdf_path, title=paper.title, output_format=output_format)
                 if converted_content:
                     break
             except Exception as parse_err:
@@ -149,7 +161,14 @@ def run_ocr_conversion(paper_id, output_format="markdown", paper_obj=None):
             doc_reg.save(update_fields=['ocr_provider', 'canonical_ocr_md_path'])
 
         logger.info(f"Successfully converted paper {paper.id} to Markdown at {saved_path}")
-        return {"success": True, "already_exists": False, "storage_path": saved_path, "character_count": len(converted_content)}
+        return {
+            "success": True,
+            "already_exists": False,
+            "storage_path": saved_path,
+            "character_count": len(converted_content),
+            "usage": ocr_usage,
+            "model_name": used_model_name,
+        }
 
     except Paper.DoesNotExist:
         logger.error(f"Paper {paper_id} does not exist.")
@@ -231,12 +250,17 @@ def execute_ocr_job(self, component_run_id: str, limit: int = None, max_workers:
         converted_count = 0
         skipped_count = 0
         failed_count = 0
+        total_prompt_tokens = 0
+        total_candidates_tokens = 0
+        total_cached_tokens = 0
+        total_tokens = 0
+        used_model_name = effective_ocr_provider or "google/gemini-3.8-flash"
         ocr_summary = []
 
-        logger.info(f"🚀 [PARALLEL OCR START] Processing {len(papers)} papers using {worker_concurrency} parallel threads ({workspace.ocr_provider})...")
+        logger.info(f"🚀 [PARALLEL OCR START] Processing {len(papers)} papers using {worker_concurrency} parallel threads ({effective_ocr_provider})...")
 
         def _record_result(paper, res):
-            nonlocal converted_count, skipped_count, failed_count
+            nonlocal converted_count, skipped_count, failed_count, total_prompt_tokens, total_candidates_tokens, total_cached_tokens, total_tokens, used_model_name
             title_snippet = paper.title[:50] if paper.title else "Untitled"
             if res.get("success"):
                 if res.get("already_exists"):
@@ -244,6 +268,17 @@ def execute_ocr_job(self, component_run_id: str, limit: int = None, max_workers:
                     logger.info(f"⏩ [SKIPPED OCR] Already converted: '{title_snippet}...'")
                 else:
                     converted_count += 1
+                    u = res.get("usage") or {}
+                    p_tok = int(u.get("tokens_in", 0) or 0)
+                    c_tok = int(u.get("tokens_out", 0) or 0)
+                    cached_tok = int(u.get("tokens_cached", 0) or 0)
+                    t_tok = int(u.get("total_tokens", 0) or (p_tok + c_tok))
+                    total_prompt_tokens += p_tok
+                    total_candidates_tokens += c_tok
+                    total_cached_tokens += cached_tok
+                    total_tokens += t_tok
+                    if res.get("model_name"):
+                        used_model_name = res["model_name"]
                     logger.info(f"✅ [OCR CONVERTED] Paper '{title_snippet}...' -> {res.get('storage_path')}")
                 ocr_summary.append({
                     "paper_id": str(paper.id),
@@ -298,6 +333,28 @@ def execute_ocr_job(self, component_run_id: str, limit: int = None, max_workers:
 
         job_duration_sec = round(time.time() - job_t0, 3)
 
+        ocr_cost = 0.0
+        if total_tokens > 0:
+            from decimal import Decimal
+            cost = workspace.record_token_usage(
+                tokens_in=total_prompt_tokens,
+                tokens_out=total_candidates_tokens,
+                tokens_cached=total_cached_tokens,
+                model_name=used_model_name,
+                operation_type="other",
+                user=pipeline_run.triggered_by,
+                pipeline_run_id=str(pipeline_run.id),
+                component_run_id=str(component_run.id),
+                context_metadata={"stage": "ocr", "ocr_provider": effective_ocr_provider},
+            )
+            ocr_cost = float(cost)
+            pipeline_run.refresh_from_db()
+            pipeline_run.tokens_in = (pipeline_run.tokens_in or 0) + total_prompt_tokens
+            pipeline_run.tokens_out = (pipeline_run.tokens_out or 0) + total_candidates_tokens
+            pipeline_run.tokens_consumed = (pipeline_run.tokens_consumed or 0) + total_tokens
+            pipeline_run.usd_cost = (pipeline_run.usd_cost or Decimal('0.0000')) + cost
+            pipeline_run.save(update_fields=['tokens_in', 'tokens_out', 'tokens_consumed', 'usd_cost'])
+
         component_run.metrics = {
             "ocr_provider": effective_ocr_provider,
             "parallel_workers": worker_concurrency,
@@ -305,6 +362,11 @@ def execute_ocr_job(self, component_run_id: str, limit: int = None, max_workers:
             "total_converted": converted_count,
             "skipped": skipped_count,
             "failed": failed_count,
+            "tokens_in": total_prompt_tokens,
+            "tokens_cached": total_cached_tokens,
+            "tokens_out": total_candidates_tokens,
+            "tokens_consumed": total_tokens,
+            "usd_cost": ocr_cost,
             "duration_seconds": job_duration_sec
         }
         component_run.output_data = {

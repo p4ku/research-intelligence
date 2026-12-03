@@ -132,6 +132,55 @@ class SignalScoreTaskTestCase(TestCase):
         self.assertEqual(comp_run.status, "completed")
         self.assertEqual(comp_run.metrics.get("scored_count"), 1)
 
+    def test_execute_signal_score_job_avoids_n_plus_1_workspace_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        for idx in range(2, 7):
+            p = Paper.objects.create(
+                workspace=self.workspace,
+                pipeline_run=self.pipeline_run,
+                hash_id=f"test_hash_signal_score_{idx}",
+                title=f"Advanced Quantum Routing {idx}",
+            )
+            PaperMetric.objects.create(
+                paper=p,
+                pipeline_run=self.pipeline_run,
+                workspace=self.workspace,
+                screening_status="full_text_passed",
+            )
+            Extraction.objects.create(
+                workspace=self.workspace,
+                paper=p,
+                extraction_definition=self.def_fit,
+                fields_data={"fit_score": float(idx)},
+            )
+
+        comp_run = ComponentRun.objects.create(
+            pipeline_run=self.pipeline_run,
+            step_type="signal_score",
+            component_name="signal_scorer",
+            status="running",
+        )
+
+        with CaptureQueriesContext(connection) as ctx:
+            res = execute_signal_score_job(str(comp_run.id))
+
+        self.assertTrue(res["success"])
+        self.assertEqual(res["metrics"]["scored_count"], 6)
+
+        workspace_selects = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if 'FROM "research_intelligence_workspace"' in q["sql"]
+            or 'FROM `research_intelligence_workspace`' in q["sql"]
+        ]
+        self.assertEqual(
+            len(workspace_selects),
+            0,
+            f"Expected 0 standalone workspace SELECT queries (should be joined via select_related), got {len(workspace_selects)}: {workspace_selects}",
+        )
+
 
 class ScorerSingleSourceOfTruthTests(TestCase):
     """

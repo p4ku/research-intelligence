@@ -14,9 +14,21 @@ class BaseScraperProvider(abc.ABC):
     Includes unified publication date window resolution and query formatting.
     """
     DEFAULT_N_LAST_DAYS = 7
+    DEFAULT_EXTRA_N_DAYS = 0
 
-    def __init__(self, n_last_days: int = 7):
+    def __init__(self, n_last_days: int = 7, extra_n_days: int = 0):
         self.n_last_days = n_last_days if n_last_days is not None else self.DEFAULT_N_LAST_DAYS
+        self.extra_n_days = self._parse_non_negative_int(extra_n_days, self.DEFAULT_EXTRA_N_DAYS)
+
+    @staticmethod
+    def _parse_non_negative_int(value: Optional[Union[int, str]], default: int = 0) -> int:
+        if value is None:
+            return default
+        try:
+            parsed = int(value)
+            return parsed if parsed >= 0 else default
+        except (ValueError, TypeError):
+            return default
 
     def _now(self) -> datetime:
         if timezone and hasattr(timezone, "now"):
@@ -52,7 +64,8 @@ class BaseScraperProvider(abc.ABC):
         self,
         start_date: Optional[Union[str, date, datetime]] = None,
         end_date: Optional[Union[str, date, datetime]] = None,
-        n_last_days: Optional[int] = None
+        n_last_days: Optional[int] = None,
+        extra_n_days: Optional[int] = None,
     ) -> Tuple[datetime, datetime]:
         """
         Resolves start and end datetimes for scraper search queries.
@@ -102,6 +115,14 @@ class BaseScraperProvider(abc.ABC):
         # Ensure start <= end
         if parsed_start > parsed_end:
             parsed_start, parsed_end = parsed_end, parsed_start
+
+        effective_extra = (
+            self.extra_n_days
+            if extra_n_days is None
+            else self._parse_non_negative_int(extra_n_days, self.extra_n_days)
+        )
+        if effective_extra > 0:
+            parsed_start = parsed_start - timedelta(days=effective_extra)
 
         return parsed_start, parsed_end
 

@@ -93,7 +93,13 @@ class SearchNode(BaseWorkflowNode):
     def get_input_params(self, pipeline_run, workspace, config: Dict[str, Any], limit: Optional[int] = None) -> Dict[str, Any]:
         params = super().get_input_params(pipeline_run, workspace, config, limit=limit)
         params["scrapers"] = [
-            {"provider": s.provider, "query": s.search_query, "limit": s.limit, "n_last_days": getattr(s, 'n_last_days', 7)}
+            {
+                "provider": s.provider,
+                "query": s.search_query,
+                "limit": s.limit,
+                "n_last_days": getattr(s, 'n_last_days', 7),
+                "extra_n_days": getattr(s, 'extra_n_days', 0),
+            }
             for s in workspace.scrapers.filter(is_active=True)
         ]
         params["reprocess_existing"] = bool(config.get("reprocess_existing", getattr(pipeline_run, 'reprocess_existing', getattr(workspace, 'reprocess_existing', False))))

@@ -117,6 +117,7 @@ def get_workspace_logic(user, workspace_id: str) -> str:
                 "search_query": s.search_query,
                 "limit": s.limit,
                 "n_last_days": s.n_last_days,
+                "extra_n_days": getattr(s, 'extra_n_days', 0),
                 "is_active": s.is_active
             }
             for s in scrapers

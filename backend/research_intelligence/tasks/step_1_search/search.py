@@ -85,8 +85,16 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
         except (ValueError, TypeError):
             n_last_days = 7
 
+        try:
+            extra_n_days_raw = getattr(scraper, 'extra_n_days', 0)
+            extra_n_days = max(0, int(extra_n_days_raw)) if extra_n_days_raw is not None else 0
+        except (ValueError, TypeError):
+            extra_n_days = 0
+
         effective_key = scraper.get_effective_api_key() if hasattr(scraper, 'get_effective_api_key') else getattr(scraper, 'api_key', "")
         provider_kwargs = {"n_last_days": n_last_days}
+        if extra_n_days > 0:
+            provider_kwargs["extra_n_days"] = extra_n_days
         if effective_key:
             provider_kwargs["api_key"] = effective_key
         elif scraper.provider in ('google_patents', 'google patents', 'google-patents', 'patents', 'lens'):
@@ -100,7 +108,7 @@ def execute_scraper_run_job(self, component_run_id: str, limit: Optional[int] = 
         logger.info(
             f"🔎 [SEARCH START] Querying '{scraper.provider}' for workspace '{workspace.name}' | "
             f"Limit: {final_limit} | Sort: {sort_by} ({sort_order}) | "
-            f"Date Range: {start_date} to {end_date} (n_last_days={n_last_days}) | "
+            f"Date Range: {start_date} to {end_date} (n_last_days={n_last_days}, extra_n_days={extra_n_days}) | "
             f"Query: {scraper.search_query[:120]}..."
         )
 

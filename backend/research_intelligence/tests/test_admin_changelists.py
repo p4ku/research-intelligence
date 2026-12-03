@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest.mock import patch
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -236,7 +237,7 @@ class AdminChangelistViewsTestCase(TestCase):
         self.assertContains(response, "Total Documents")
         self.assertContains(response, "Total Storage Size")
         self.assertContains(response, "Cache Reused")
-        self.assertContains(response, "OCR Layout Cached")
+        self.assertNotContains(response, "OCR Layout Cached")
         self.assertContains(response, "512.0 KB")
 
     def test_format_human_readable_bytes_across_all_units(self):
@@ -513,4 +514,91 @@ class AdminChangelistViewsTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Source Metadata (meta)")
         self.assertContains(response, "http://arxiv.org/abs/2608.01939v2")
+
+    @patch("research_intelligence.tasks.orchestrator.agent_engine.tick_agent_process")
+    def test_pipelinerun_repeat_and_repeat_redownload_reprocess_actions(self, mock_tick):
+        self.pipeline_run.status = 'completed'
+        self.pipeline_run.current_stage = 'completed'
+        self.pipeline_run.configuration_override = {"n_last_days": 14}
+        self.pipeline_run.reprocess_existing = False
+        self.pipeline_run.save()
+
+        self.paper.original_pdf_path = "workspaces/ws/runs/old/original.pdf"
+        self.paper.converted_md_path = "workspaces/ws/runs/old/extracted_text.md"
+        self.paper.document_registry = self.doc_registry
+        self.paper.save(update_fields=['original_pdf_path', 'converted_md_path', 'document_registry'])
+
+        changelist_url = reverse('admin:research_intelligence_pipelinerun_changelist')
+
+        # 1. Repeat Run (keeps settings, does not clear cached paper paths)
+        resp1 = self.client.post(changelist_url, {
+            'action': 'repeat_run_action',
+            '_selected_action': [str(self.pipeline_run.id)],
+        })
+        self.assertEqual(resp1.status_code, 302)
+        repeated = PipelineRun.objects.exclude(id=self.pipeline_run.id).order_by('-run_date').first()
+        self.assertIsNotNone(repeated)
+        self.assertEqual(repeated.status, 'running')
+        self.assertEqual(repeated.configuration_override.get('n_last_days'), 14)
+        self.assertFalse(repeated.reprocess_existing)
+        self.paper.refresh_from_db()
+        self.assertEqual(self.paper.original_pdf_path, "workspaces/ws/runs/old/original.pdf")
+
+        # 2. Repeat Run & Re-download / Reprocess All Documents
+        resp2 = self.client.post(changelist_url, {
+            'action': 'repeat_run_redownload_reprocess_action',
+            '_selected_action': [str(self.pipeline_run.id)],
+        })
+        self.assertEqual(resp2.status_code, 302)
+        reprocessed = PipelineRun.objects.exclude(id__in=[self.pipeline_run.id, repeated.id]).order_by('-run_date').first()
+        self.assertIsNotNone(reprocessed)
+        self.assertEqual(reprocessed.status, 'running')
+        self.assertTrue(reprocessed.reprocess_existing)
+        self.assertTrue(reprocessed.configuration_override.get('reprocess_existing'))
+        self.assertEqual(reprocessed.configuration_override.get('n_last_days'), 14)
+        self.paper.refresh_from_db()
+        self.assertEqual(self.paper.original_pdf_path, "")
+        self.assertEqual(self.paper.converted_md_path, "")
+        self.assertIsNone(self.paper.document_registry)
+        self.assertEqual(mock_tick.call_count, 2)
+
+    def test_componentrun_scraper_badge_dailyexchangerate_and_logentry_changelists(self):
+        from datetime import date
+        from research_intelligence.models import Scraper, DailyExchangeRate
+
+        scraper = Scraper.objects.create(
+            workspace=self.workspace,
+            provider='google_patents',
+            search_query='solid state electrolyte',
+            n_last_days=7,
+            extra_n_days=90,
+        )
+        ComponentRun.objects.create(
+            pipeline_run=self.pipeline_run,
+            step_type='search',
+            component_name='google_patents_search',
+            scraper=scraper,
+            status='completed',
+        )
+        comp_resp = self.client.get(reverse('admin:research_intelligence_componentrun_changelist'))
+        self.assertEqual(comp_resp.status_code, 200)
+        self.assertContains(comp_resp, 'Google Patents')
+
+        scraper_resp = self.client.get(reverse('admin:research_intelligence_scraper_changelist'))
+        self.assertEqual(scraper_resp.status_code, 200)
+        self.assertContains(scraper_resp, '7 (+90)')
+
+        DailyExchangeRate.objects.create(
+            date=date(2026, 12, 1),
+            from_currency='USD',
+            to_currency='EUR',
+            rate=Decimal('0.912345'),
+            source='ECB',
+        )
+        fx_resp = self.client.get(reverse('admin:research_intelligence_dailyexchangerate_changelist'))
+        self.assertEqual(fx_resp.status_code, 200)
+        self.assertContains(fx_resp, '0.912345')
+
+        log_resp = self.client.get(reverse('admin:admin_logentry_changelist'))
+        self.assertEqual(log_resp.status_code, 200)
 

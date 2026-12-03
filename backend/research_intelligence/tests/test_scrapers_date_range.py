@@ -1317,4 +1317,180 @@ class APIDateRangeToScraperQueryEndToEndTests(APITestCase):
         self.assertIn("solid-state battery", full_url_decoded)
 
 
+class ScraperExtraNDaysTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="extra_days_user", password="pw")
+        self.workspace = Workspace.objects.create(name="Extra Days WS")
+        WorkspaceMember.objects.create(workspace=self.workspace, user=self.user, role="manager")
+
+    def test_resolve_date_range_extends_start_date_with_extra_n_days(self):
+        provider = DummyScraperProvider(n_last_days=7, extra_n_days=90)
+        start_dt, end_dt = provider.resolve_date_range()
+        diff = end_dt - start_dt
+        self.assertAlmostEqual(diff.total_seconds(), timedelta(days=97).total_seconds(), delta=5)
+
+    def test_resolve_date_range_extends_explicit_start_date(self):
+        provider = DummyScraperProvider(n_last_days=7, extra_n_days=90)
+        start_dt, end_dt = provider.resolve_date_range(start_date="2026-11-24", end_date="2026-12-01")
+        self.assertEqual(start_dt.strftime("%Y-%m-%d"), "2026-08-26")
+        self.assertEqual(end_dt.strftime("%Y-%m-%d"), "2026-12-01")
+
+    def test_negative_or_invalid_extra_n_days_defaults_to_zero(self):
+        provider = DummyScraperProvider(n_last_days=7, extra_n_days=-10)
+        self.assertEqual(provider.extra_n_days, 0)
+        start_dt, end_dt = provider.resolve_date_range(start_date="2026-11-24", end_date="2026-12-01")
+        self.assertEqual(start_dt.strftime("%Y-%m-%d"), "2026-11-24")
+
+    def test_factory_passes_extra_n_days_to_google_patents_search(self):
+        provider = get_scraper_provider(
+            "google_patents",
+            n_last_days=7,
+            extra_n_days=90,
+            api_key="test-key",
+        )
+        self.assertEqual(provider.extra_n_days, 90)
+        with patch.object(provider, "_fetch_search_payload", return_value={"organic_results": []}) as mock_fetch:
+            provider.search(
+                "quantum",
+                start_date="2026-11-24",
+                end_date="2026-12-01",
+            )
+            params = mock_fetch.call_args[0][0]
+            self.assertEqual(params["after"], "publication:20260826")
+            self.assertEqual(params["before"], "publication:20261201")
+
+    @patch("research_intelligence.tasks.step_1_search.search.get_scraper_provider")
+    def test_execute_scraper_run_job_passes_per_scraper_extra_n_days_even_when_override_sets_n_last_days(
+        self, mock_get_provider
+    ):
+        gp_scraper = Scraper.objects.create(
+            workspace=self.workspace,
+            provider="google_patents",
+            search_query="quantum",
+            n_last_days=7,
+            extra_n_days=90,
+            api_key="test-key",
+        )
+        pipeline_run = PipelineRun.objects.create(
+            workspace=self.workspace,
+            name="Scheduled Run",
+            status="running",
+            configuration_override={"n_last_days": 7},
+        )
+        comp_run = ComponentRun.objects.create(
+            pipeline_run=pipeline_run,
+            step_type="search",
+            component_name="google_patents",
+            scraper=gp_scraper,
+            status="pending",
+            input_params={"n_last_days": 7},
+        )
+        mock_provider = MagicMock()
+        mock_provider.search.return_value = []
+        mock_get_provider.return_value = mock_provider
+
+        execute_scraper_run_job(str(comp_run.id), str(gp_scraper.id))
+
+        _, kwargs = mock_get_provider.call_args
+        self.assertEqual(kwargs["n_last_days"], 7)
+        self.assertEqual(kwargs["extra_n_days"], 90)
+
+    def test_serializer_and_mcp_crud_roundtrip_extra_n_days(self):
+        scraper = Scraper.objects.create(
+            workspace=self.workspace,
+            provider="google_patents",
+            search_query="quantum",
+            n_last_days=7,
+            extra_n_days=60,
+        )
+        data = ScraperSerializer(scraper).data
+        self.assertEqual(data["extra_n_days"], 60)
+
+        created = json.loads(
+            create_scraper_logic(
+                self.user,
+                str(self.workspace.id),
+                "google_patents",
+                "surface code",
+                extra_n_days=90,
+            )
+        )
+        self.assertTrue(created["success"])
+        self.assertEqual(created["extra_n_days"], 90)
+
+        updated = json.loads(
+            update_scraper_logic(
+                self.user,
+                created["scraper_id"],
+                extra_n_days=120,
+            )
+        )
+        self.assertTrue(updated["success"])
+        self.assertEqual(updated["extra_n_days"], 120)
+
+    def test_mcp_server_tools_create_update_preview_and_workspace_details_extra_n_days(self):
+        from mcp_server.server import app as mcp_app
+        from mcp_server.tools.workspaces.crud import get_workspace_logic
+
+        fake_key = MagicMock()
+        fake_key.key_id = "test_mcp_key"
+        with patch.object(mcp_app, "get_auth_context", return_value=(self.user, self.workspace, fake_key)), \
+             patch.object(mcp_app, "check_scope"):
+            created = json.loads(
+                mcp_app.create_scraper(
+                    workspace_id=str(self.workspace.id),
+                    provider="google_patents",
+                    search_query="quantum error correction",
+                    n_last_days=7,
+                    extra_n_days=75,
+                )
+            )
+            self.assertTrue(created["success"])
+            self.assertEqual(created["extra_n_days"], 75)
+
+            updated = json.loads(
+                mcp_app.update_scraper(
+                    scraper_id=created["scraper_id"],
+                    extra_n_days=90,
+                )
+            )
+            self.assertTrue(updated["success"])
+            self.assertEqual(updated["extra_n_days"], 90)
+
+            ws_details = json.loads(get_workspace_logic(self.user, str(self.workspace.id)))
+            scraper_entry = next(s for s in ws_details["scrapers"] if s["scraper_id"] == created["scraper_id"])
+            self.assertEqual(scraper_entry["extra_n_days"], 90)
+
+            mock_provider = MagicMock()
+            mock_provider.search.return_value = []
+            with patch("research_intelligence.services.scraper_service.factory.get_scraper_provider", return_value=mock_provider) as mock_factory:
+                preview = json.loads(
+                    mcp_app.preview_search_query(
+                        provider="google_patents",
+                        search_query="quantum",
+                        n_last_days=7,
+                        extra_n_days=90,
+                        workspace_id=str(self.workspace.id),
+                    )
+                )
+                self.assertTrue(preview["success"])
+                self.assertEqual(preview["extra_n_days"], 90)
+                self.assertEqual(mock_factory.call_args.kwargs["extra_n_days"], 90)
+
+    def test_google_patents_redacts_api_key_in_logs(self):
+        from research_intelligence.scrapers.google_patents import GooglePatentsScraperProvider
+
+        secret = "super-secret-serpapi-key-999"
+        provider = GooglePatentsScraperProvider(api_key=secret, use_serpapi_client=True)
+        err = RuntimeError(f"403 Client Error: Forbidden for url: https://serpapi.com/search?engine=google_patents&api_key={secret}&q=test")
+        with patch.object(provider, "_request_serpapi_client", side_effect=err), \
+             patch.object(provider, "_request_json", side_effect=err), \
+             self.assertLogs("research_intelligence.scrapers.google_patents", level="WARNING") as cm:
+            results = provider.search("test")
+        self.assertEqual(results, [])
+        joined = "\n".join(cm.output)
+        self.assertNotIn(secret, joined)
+        self.assertIn("api_key=***", joined)
+
+
 

@@ -672,12 +672,25 @@ class Workspace(models.Model):
     )
 
     # Token & Budget quotas defined directly on the project/workspace level
-    monthly_token_limit = models.BigIntegerField(default=10000000)
+    monthly_token_limit = models.BigIntegerField(
+        default=10000000,
+        help_text="Hard monthly ceiling on total LLM tokens (in + out) for this workspace (0 = unlimited)"
+    )
     tokens_in_consumed_this_month = models.BigIntegerField(default=0, help_text="Input/prompt tokens consumed this month")
     tokens_out_consumed_this_month = models.BigIntegerField(default=0, help_text="Output/completion tokens consumed this month")
     tokens_consumed_this_month = models.BigIntegerField(default=0, help_text="Total tokens consumed this month (in + out)")
-    monthly_usd_limit = models.DecimalField(max_digits=10, decimal_places=2, default=100.00)
-    usd_spent_this_month = models.DecimalField(max_digits=10, decimal_places=4, default=0.0000)
+    monthly_usd_limit = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=100.00,
+        help_text="Hard monthly spending limit in USD for this workspace (0 = unlimited; also tracked in EUR in usage ledger)"
+    )
+    usd_spent_this_month = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        default=0.0000,
+        help_text="Total USD spent on LLM calls in this workspace during the current billing month"
+    )
     quota_reset_month = models.CharField(
         max_length=7,
         default=_current_utc_year_month,
@@ -774,6 +787,7 @@ class Workspace(models.Model):
             LLMUsageRecord.record_usage(
                 tokens_in=tokens_in or 0,
                 tokens_out=tokens_out or 0,
+                tokens_cached=tokens_cached or 0,
                 llm_model=model,
                 llm_provider=self.llm_provider,
                 operation_type=operation_type,
@@ -867,6 +881,7 @@ class Scraper(models.Model):
     sort_by = models.CharField(max_length=50, default="relevance", choices=[('relevance', 'Relevance'), ('date', 'Date')], help_text="Sorting criteria")
     sort_order = models.CharField(max_length=10, default="desc", choices=[('desc', 'Descending'), ('asc', 'Ascending')], help_text="Sort order")
     n_last_days = models.IntegerField(default=7, help_text="Default days lookback window when date range is omitted")
+    extra_n_days = models.PositiveIntegerField(default=0, help_text="Extra days subtracted from start_date to compensate for provider indexing lag")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -19,9 +19,10 @@ class LensScraperProvider(BaseScraperProvider):
         api_key: str | None = None,
         workspace: object | None = None,
         workspace_id: str | None = None,
+        extra_n_days: int = 0,
         **kwargs,
     ):
-        super().__init__(n_last_days=n_last_days)
+        super().__init__(n_last_days=n_last_days, extra_n_days=extra_n_days)
         self.workspace = workspace
         self.workspace_id = workspace_id or (getattr(workspace, "id", None) if workspace else None)
         self.api_key = self._resolve_api_key(

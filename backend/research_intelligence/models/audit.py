@@ -179,13 +179,14 @@ class UserActivityLog(models.Model):
             except Exception:
                 pass
 
+        user_id = getattr(user, 'pk', None) if user else None
         username = getattr(user, 'username', '') if user else ''
         email = getattr(user, 'email', '') if user else ''
         ws_name = getattr(ws_obj, 'name', '') if ws_obj else ''
 
         logger.info(
             f"📝 [USER ACTIVITY LOG] [{interface.upper()}] {action_name} | "
-            f"User: '{username or 'Anonymous'}' ({email or 'N/A'}) | "
+            f"User ID: {user_id if user_id is not None else 'Anonymous'} | "
             f"Workspace: '{ws_name or 'N/A'}' | "
             f"Status: {status.upper()} ({execution_time_ms:.1f}ms)"
         )
@@ -248,9 +249,12 @@ class LLMUsageRecord(models.Model):
     llm_provider = models.CharField(max_length=50, default='google')
 
     tokens_in = models.BigIntegerField(default=0, help_text="Prompt / Input tokens consumed")
+    tokens_cached = models.BigIntegerField(default=0, help_text="Cached prompt tokens served from Context Cache (subset of tokens_in)")
     tokens_out = models.BigIntegerField(default=0, help_text="Completion / Thought / Output tokens consumed")
     total_tokens = models.BigIntegerField(default=0, help_text="Total tokens (in + out)")
     usd_cost = models.DecimalField(max_digits=12, decimal_places=6, default=0.000000, help_text="Financial cost in USD")
+    eur_cost = models.DecimalField(max_digits=12, decimal_places=6, default=0.000000, help_text="Financial cost in EUR")
+    exchange_rate_applied = models.DecimalField(max_digits=10, decimal_places=6, default=0.945000, help_text="USD->EUR rate applied")
 
     context_metadata = models.JSONField(blank=True, null=True, help_text="Optional execution details or parameters")
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -266,7 +270,7 @@ class LLMUsageRecord(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.operation_type} | {self.llm_model} | {self.total_tokens:,} tok (${self.usd_cost:.4f}) at {self.timestamp:%Y-%m-%d %H:%M}"
+        return f"{self.operation_type} | {self.llm_model} | {self.total_tokens:,} tok (€{self.eur_cost:.4f} / ${self.usd_cost:.4f}) at {self.timestamp:%Y-%m-%d %H:%M}"
 
     @classmethod
     def record_usage(
@@ -281,14 +285,18 @@ class LLMUsageRecord(models.Model):
         pipeline_run_id=None,
         component_run_id=None,
         usd_cost=None,
-        context_metadata: dict = None
+        eur_cost=None,
+        exchange_rate_applied=None,
+        context_metadata: dict = None,
+        tokens_cached: int = 0
     ):
         """
-        Creates an immutable LLMUsageRecord entry with automatic denormalization and cost calculation.
+        Creates an immutable LLMUsageRecord entry with automatic denormalization, USD and EUR cost calculation.
         """
         from decimal import Decimal
         from .workspace import Workspace
-        from ..llm_providers.pricing import calculate_llm_cost
+        from ..llm_providers.pricing import calculate_llm_cost_eur
+        from ..services.exchange_rate_service import get_usd_to_eur_rate
 
         ws_obj = None
         ws_name = ""
@@ -311,13 +319,21 @@ class LLMUsageRecord(models.Model):
         user_name = user_obj.username if user_obj else ""
 
         p_in = int(tokens_in or 0)
+        p_cached = int(tokens_cached or 0)
         p_out = int(tokens_out or 0)
         tot_tok = p_in + p_out
 
-        if usd_cost is None:
-            calc_cost = calculate_llm_cost(llm_model, p_in, p_out)
+        rate = exchange_rate_applied if exchange_rate_applied is not None else get_usd_to_eur_rate()
+        if usd_cost is None or eur_cost is None:
+            calc_usd, calc_eur, rate = calculate_llm_cost_eur(
+                llm_model, p_in, p_out, tokens_cached=p_cached, exchange_rate=rate
+            )
+            if usd_cost is not None:
+                calc_usd = Decimal(str(usd_cost))
+                calc_eur = (calc_usd * rate).quantize(Decimal("0.000001"))
         else:
-            calc_cost = Decimal(str(usd_cost))
+            calc_usd = Decimal(str(usd_cost))
+            calc_eur = Decimal(str(eur_cost))
 
         record = cls.objects.create(
             workspace=ws_obj,
@@ -331,15 +347,40 @@ class LLMUsageRecord(models.Model):
             llm_model=llm_model,
             llm_provider=llm_provider,
             tokens_in=p_in,
+            tokens_cached=p_cached,
             tokens_out=p_out,
             total_tokens=tot_tok,
-            usd_cost=calc_cost,
+            usd_cost=calc_usd,
+            eur_cost=calc_eur,
+            exchange_rate_applied=rate,
             context_metadata=context_metadata
         )
 
         logger.info(
             f"💎 [LLM USAGE LEDGER] Op: '{operation_type}' | Model: '{llm_model}' | "
-            f"Tokens: {tot_tok:,} (In: {p_in:,}, Out: {p_out:,}) | Cost: ${calc_cost:.5f} | "
+            f"Tokens: {tot_tok:,} (In: {p_in:,}, Cached: {p_cached:,}, Out: {p_out:,}) | Cost: €{calc_eur:.5f} (${calc_usd:.5f}) | "
             f"Workspace: '{ws_name or ws_id or 'Global'}'"
         )
         return record
+
+
+class DailyExchangeRate(models.Model):
+    """
+    Historical exchange rate ledger. Records daily reference conversion rates
+    (e.g., from the European Central Bank / ECB) to guarantee deterministic financial reporting.
+    """
+    id = models.AutoField(primary_key=True)
+    date = models.DateField(db_index=True, help_text="Date of exchange rate")
+    from_currency = models.CharField(max_length=3, default='USD', db_index=True)
+    to_currency = models.CharField(max_length=3, default='EUR', db_index=True)
+    rate = models.DecimalField(max_digits=12, decimal_places=6, help_text="Multiplier: from_currency * rate = to_currency")
+    source = models.CharField(max_length=50, default='ECB', help_text="Data source (e.g. ECB, Manual, System)")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        app_label = 'research_intelligence'
+        unique_together = ('date', 'from_currency', 'to_currency')
+        ordering = ['-date']
+
+    def __str__(self):
+        return f"{self.date}: 1 {self.from_currency} = {self.rate} {self.to_currency} ({self.source})"

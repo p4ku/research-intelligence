@@ -44,7 +44,7 @@ class StateOfTheArtArchitectureTestCase(TestCase):
 
     def test_gemini_context_caching_discount_pricing(self):
         """
-        Verify that cached prompt tokens receive a 75% discount ($0.1875 / 1M tokens)
+        Verify that cached prompt tokens receive a 90% discount ($0.075 / 1M tokens)
         compared to standard input tokens ($0.75 / 1M tokens) on gemini-3.8-flash.
         """
         # 1. Standard uncached cost
@@ -54,8 +54,8 @@ class StateOfTheArtArchitectureTestCase(TestCase):
 
         # 2. Pure cached prompt cost (1M cached tokens)
         cached_cost = calculate_llm_cost("gemini-3.8-flash", tokens_in=0, tokens_out=0, tokens_cached=1_000_000)
-        # 1M * 0.1875 = $0.1875
-        self.assertEqual(cached_cost, Decimal("0.1875"))
+        # 1M * 0.075 = $0.0750
+        self.assertEqual(cached_cost, Decimal("0.0750"))
 
     def test_gemini_pricing_when_google_returns_cached_content_token_count_within_prompt_tokens(self):
         """
@@ -63,9 +63,9 @@ class StateOfTheArtArchitectureTestCase(TestCase):
         which includes cached_content_token_count.
         Verify that when prompt_tokens=1,000,000 and cached_tokens=800,000:
         - Uncached prompt tokens = 200,000 (200k * $0.75 / 1M = $0.1500)
-        - Cached prompt tokens = 800,000 (800k * $0.1875 / 1M = $0.1500)
+        - Cached prompt tokens = 800,000 (800k * $0.075 / 1M = $0.0600)
         - Candidates tokens = 100,000 (100k * $3.75 / 1M = $0.3750)
-        Total cost = $0.1500 + $0.1500 + $0.3750 = $0.6750.
+        Total cost = $0.1500 + $0.0600 + $0.3750 = $0.5850.
         Cached tokens are NOT double-billed.
         """
         cost = calculate_llm_cost(
@@ -74,7 +74,7 @@ class StateOfTheArtArchitectureTestCase(TestCase):
             tokens_out=100_000,       # candidates_token_count
             tokens_cached=800_000     # cached_content_token_count from Google
         )
-        self.assertEqual(cost, Decimal("0.6750"))
+        self.assertEqual(cost, Decimal("0.5850"))
 
     def test_gemini_pricing_when_google_omits_or_returns_zero_or_none_cache(self):
         """
@@ -104,15 +104,45 @@ class StateOfTheArtArchitectureTestCase(TestCase):
             tokens_out=0,
             tokens_cached=1_000_000
         )
-        # 0 uncached in ($0.0) + 1M cached ($0.1875) = $0.1875
-        self.assertEqual(cost, Decimal("0.1875"))
+        # 0 uncached in ($0.0) + 1M cached ($0.0750) = $0.0750
+        self.assertEqual(cost, Decimal("0.0750"))
 
     def test_context_caching_fallback_model_discount(self):
         """
-        Verify that unknown or default models apply a 25% rate (75% discount) on cached prompt tokens.
+        Verify that unknown or default models apply a 10% rate (90% discount) on cached prompt tokens.
         """
         cost = calculate_llm_cost("unknown-model", tokens_in=0, tokens_out=0, tokens_cached=1_000_000)
-        self.assertEqual(cost, Decimal("0.1875"))
+        self.assertEqual(cost, Decimal("0.0750"))
+
+    def test_gemini_4_family_pricing_and_prefix_matching(self):
+        """
+        Verify Gemini 4 family pricing (Carbon, Argon, Neon, Hydrogen) including 95% implicit cache discount
+        and version/preview suffix matching.
+        """
+        # Carbon & Argon: $4/1M in, $20/1M out, $0.20/1M cached
+        self.assertEqual(
+            calculate_llm_cost("google/gemini-4-carbon", tokens_in=1_000_000, tokens_out=100_000, tokens_cached=800_000),
+            Decimal("2.9600"),  # 200k*$4 (0.80) + 800k*$0.20 (0.16) + 100k*$20 (2.00)
+        )
+        self.assertEqual(
+            calculate_llm_cost("gemini-4-argon-preview", tokens_in=1_000_000, tokens_out=0, tokens_cached=1_000_000),
+            Decimal("0.2000"),
+        )
+        # Neon: $3/1M in, $15/1M out, $0.15/1M cached
+        self.assertEqual(
+            calculate_llm_cost("gemini-4-neon", tokens_in=1_000_000, tokens_out=1_000_000, tokens_cached=0),
+            Decimal("18.0000"),
+        )
+        # Hydrogen: $1.50/1M in, $7.50/1M out, $0.075/1M cached
+        self.assertEqual(
+            calculate_llm_cost("gemini-4-hydrogen", tokens_in=1_000_000, tokens_out=0, tokens_cached=1_000_000),
+            Decimal("0.0750"),
+        )
+        # OpenRouter prefix matching (with preview/date suffix)
+        self.assertEqual(
+            calculate_llm_cost("openrouter/google/gemini-4-hydrogen-preview", tokens_in=1_000_000, tokens_out=0, tokens_cached=0),
+            Decimal("1.5000"),
+        )
 
     # -------------------------------------------------------------------------
     # 3. GOOGLE PROVIDER USAGE METADATA EXTRACTION TESTS

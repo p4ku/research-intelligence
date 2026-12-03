@@ -43,6 +43,11 @@ def clean_text(value: Any) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def redact_api_key(value: Any) -> str:
+    """Mask api_key query parameters in URLs or exception messages before logging."""
+    return re.sub(r"(api_key=)[^&\s\"']+", r"\1***", str(value))
+
+
 @dataclass
 class GooglePatentData:
     publication_number: str = ""
@@ -400,9 +405,10 @@ class GooglePatentsScraperProvider(BaseScraperProvider):
         workspace: Optional[Any] = None,
         workspace_id: Optional[Union[str, Any]] = None,
         use_serpapi_client: Optional[bool] = None,
+        extra_n_days: int = 0,
         **kwargs,
     ):
-        super().__init__(n_last_days=n_last_days)
+        super().__init__(n_last_days=n_last_days, extra_n_days=extra_n_days)
         self.workspace = workspace
         self.workspace_id = workspace_id or (getattr(workspace, "id", None) if workspace else None)
         self.api_key = self._resolve_api_key(
@@ -502,9 +508,9 @@ class GooglePatentsScraperProvider(BaseScraperProvider):
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
                 last_error = exc
                 if attempt == 3:
-                    raise RuntimeError(f"SerpApi request failed: {exc}") from exc
+                    raise RuntimeError(f"SerpApi request failed: {redact_api_key(exc)}") from exc
             time.sleep(2 ** (attempt - 1))
-        raise RuntimeError(f"SerpApi request failed after 3 attempts: {last_error}")
+        raise RuntimeError(f"SerpApi request failed after 3 attempts: {redact_api_key(last_error)}")
 
     def _request_serpapi_client(self, params: Dict[str, str], timeout: int = 30) -> Dict[str, Any]:
         """
@@ -533,7 +539,7 @@ class GooglePatentsScraperProvider(BaseScraperProvider):
                 return self._request_serpapi_client(params, timeout=timeout)
             except Exception as exc:
                 logger.warning(
-                    f"SerpApi SDK client call failed ({exc}); falling back to legacy urllib request (Tech Debt fallback)."
+                    f"SerpApi SDK client call failed ({redact_api_key(exc)}); falling back to legacy urllib request (Tech Debt fallback)."
                 )
         return self._request_json(params, timeout=timeout)
 
@@ -618,7 +624,7 @@ class GooglePatentsScraperProvider(BaseScraperProvider):
             )
         except Exception as exc:
             logger.warning(
-                f"Failed fetching patent details via SerpApi for '{detail_id}' ({exc}). "
+                f"Failed fetching patent details via SerpApi for '{detail_id}' ({redact_api_key(exc)}). "
                 f"Falling back to HTML page parsing (Tech Debt)."
             )
             return None
@@ -684,7 +690,7 @@ class GooglePatentsScraperProvider(BaseScraperProvider):
             try:
                 payload = self._fetch_search_payload(params)
             except Exception as exc:
-                logger.error(f"Error querying SerpApi Google Patents API: {exc}")
+                logger.error(f"Error querying SerpApi Google Patents API: {redact_api_key(exc)}")
                 break
 
             pages_fetched += 1

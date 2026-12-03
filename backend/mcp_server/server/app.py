@@ -1164,7 +1164,8 @@ def create_scraper(
     sort_by: str = "relevance",
     sort_order: str = "desc",
     n_last_days: int = 7,
-    is_active: bool = True
+    is_active: bool = True,
+    extra_n_days: int = 0,
 ) -> str:
     """
     [SCRAPER CONFIGURATION]
@@ -1177,11 +1178,14 @@ def create_scraper(
     - `n_last_days` (default: 7): Sets the baseline lookback window in days for this scraper.
       When a pipeline run or agent runs without explicit start_date / end_date, it queries papers published
       within the last N days (`now() - N days` to `now()`).
+    - `extra_n_days` (default: 0): Extra days subtracted from `start_date` to compensate for provider
+      indexing lag (e.g. set `75` or `90` for `google_patents` while keeping `n_last_days=7`).
     
     SUPPORTED PROVIDERS & QUERY SYNTAX:
     - 'arxiv': Standard ArXiv syntax, e.g. `cat:cs.AI AND "machine learning"` or `all:"solid state battery"`.
     - 'openalex': Keywords and titles, e.g. `quantum computing error correction`.
     - 'lens': Open scholarly query syntax for patents and literature.
+    - 'google_patents': Google Patents / SerpApi boolean query syntax.
     
     NEXT STEPS:
     - After creating a scraper, call `start_research_agent(workspace_id=...)` to begin ingestion.
@@ -1191,7 +1195,7 @@ def create_scraper(
         check_scope(api_key, "scrapers:write")
     except Exception as e:
         return str(e)
-    return create_scraper_logic(user, workspace_id, provider, search_query, limit, sort_by, sort_order, n_last_days, is_active)
+    return create_scraper_logic(user, workspace_id, provider, search_query, limit, sort_by, sort_order, n_last_days, is_active, extra_n_days=extra_n_days)
 
 
 @mcp.tool()
@@ -1204,14 +1208,16 @@ def update_scraper(
     sort_by: str | None = None,
     sort_order: str | None = None,
     n_last_days: int | None = None,
-    is_active: bool | None = None
+    is_active: bool | None = None,
+    extra_n_days: int | None = None,
 ) -> str:
     """
-    Update an existing scraper query, provider, limit, default lookback days (n_last_days), or active status.
+    Update an existing scraper query, provider, limit, default lookback days (n_last_days), extra_n_days, or active status.
     
     PARAMETERS:
     - scraper_id: UUID of the scraper to update (required).
     - n_last_days: Default past days lookback window (e.g. 7, 14, 30) used when pipeline runs omit explicit start_date / end_date.
+    - extra_n_days: Extra days subtracted from start_date to compensate for provider indexing lag (e.g. 75 or 90 for Google Patents).
     - limit: Max candidate results to fetch per run.
     - is_active: Enable (True) or disable (False) this scraper.
     """
@@ -1220,7 +1226,7 @@ def update_scraper(
         check_scope(api_key, "scrapers:write")
     except Exception as e:
         return str(e)
-    return update_scraper_logic(user, scraper_id, provider, search_query, limit, sort_by, sort_order, n_last_days, is_active)
+    return update_scraper_logic(user, scraper_id, provider, search_query, limit, sort_by, sort_order, n_last_days, is_active, extra_n_days=extra_n_days)
 
 
 @mcp.tool()
@@ -1248,6 +1254,7 @@ def preview_search_query(
     n_last_days: int | None = 7,
     workspace_id: str | None = None,
     api_key: str | None = None,
+    extra_n_days: int = 0,
 ) -> str:
     """
     [DRY RUN SEARCH]
@@ -1274,6 +1281,7 @@ def preview_search_query(
     - start_date: Optional ISO start date string (e.g. '2026-08-01').
     - end_date: Optional ISO end date string (e.g. '2026-08-31').
     - n_last_days: Optional lookback window in days (default: 7).
+    - extra_n_days: Extra days subtracted from start_date to compensate for provider indexing lag (default: 0).
     - workspace_id: Optional workspace UUID string to prioritize workspace-configured scraper API keys.
     - api_key: Optional explicit API key override (e.g. SerpApi or Lens API key).
     """
@@ -1295,6 +1303,7 @@ def preview_search_query(
         n_last_days=n_last_days,
         workspace_id=effective_ws_id,
         api_key=api_key,
+        extra_n_days=extra_n_days,
     )
 
 

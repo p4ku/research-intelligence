@@ -61,20 +61,6 @@
       </div>
     </div>
 
-    <!-- Card 4: OCR & Markdown Layout Cache -->
-    <div style="background: linear-gradient(135deg, #064e3b 0%, #022c22 100%); border-radius: 8px; padding: 16px 20px; border: 1px solid #059669; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-        <span style="color: #a7f3d0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;">🔍 OCR Layout Cached</span>
-        <span style="background: rgba(16, 185, 129, 0.3); color: #34d399; font-size: 11px; padding: 2px 8px; border-radius: 4px; font-weight: 700;">Markdown</span>
-      </div>
-      <div style="font-size: 24px; font-weight: 800; color: #34d399; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-        {{ doc_registry_stats.filtered.ocr_docs|intcomma }} <span style="font-size: 13px; font-weight: 500; color: #a7f3d0;">layouts ({{ doc_registry_stats.filtered.ocr_pct }}%)</span>
-      </div>
-      <div style="font-size: 11px; color: #6ee7b7; margin-top: 4px;">
-        Structured Markdown ready for screening &amp; extraction
-      </div>
-    </div>
-
   </div>
 </div>
 {% endif %}

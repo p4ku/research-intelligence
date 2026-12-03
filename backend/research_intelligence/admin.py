@@ -29,6 +29,7 @@ from research_intelligence.models import (
     HITLCorrection,
     UserActivityLog,
     LLMUsageRecord,
+    DailyExchangeRate,
     ResearchAgentProcess,
     WorkflowSchedule,
     Star,
@@ -1419,7 +1420,7 @@ class WorkspaceMemberInline(admin.TabularInline):
 class ScraperInline(admin.TabularInline):
     model = Scraper
     extra = 1
-    fields = ('provider', 'search_query', 'n_last_days', 'is_active', 'created_at')
+    fields = ('provider', 'search_query', 'n_last_days', 'extra_n_days', 'is_active', 'created_at')
     readonly_fields = ('created_at',)
 
 
@@ -2266,20 +2267,20 @@ class APIKeyAdmin(admin.ModelAdmin):
     readonly_fields = ('key_id', 'hashed_secret', 'created_at', 'last_used_at', 'generate_secret_button')
     actions = ['revoke_keys']
 
-    def _is_admin_username(self, request):
-        return getattr(request.user, "username", None) == "admin"
+    def _is_superuser(self, request):
+        return bool(getattr(request.user, "is_superuser", False))
 
     def has_module_permission(self, request):
-        return self._is_admin_username(request) and super().has_module_permission(request)
+        return self._is_superuser(request) and super().has_module_permission(request)
 
     def has_view_permission(self, request, obj=None):
-        return self._is_admin_username(request) and super().has_view_permission(request, obj=obj)
+        return self._is_superuser(request) and super().has_view_permission(request, obj=obj)
 
     def has_add_permission(self, request):
-        return self._is_admin_username(request) and super().has_add_permission(request)
+        return self._is_superuser(request) and super().has_add_permission(request)
 
     def has_change_permission(self, request, obj=None):
-        return self._is_admin_username(request) and super().has_change_permission(request, obj=obj)
+        return self._is_superuser(request) and super().has_change_permission(request, obj=obj)
 
     def has_delete_permission(self, request, obj=None):
         # Allow cascading deletes when deleting a parent Workspace or User.
@@ -2383,10 +2384,10 @@ class APIKeyAdmin(admin.ModelAdmin):
 
 @admin.register(Scraper)
 class ScraperAdmin(admin.ModelAdmin):
-    list_display = ('workspace', 'provider_badge', 'api_key_badge', 'search_query', 'n_last_days', 'status_badge', 'created_at')
+    list_display = ('workspace', 'provider_badge', 'api_key_badge', 'search_query', 'lookback_display', 'status_badge', 'created_at')
     list_filter = ('provider', 'is_active', 'workspace')
     search_fields = ('workspace__name', 'search_query')
-    fields = ('workspace', 'provider', 'api_key', 'search_query', 'limit', 'sort_by', 'sort_order', 'n_last_days', 'is_active')
+    fields = ('workspace', 'provider', 'api_key', 'search_query', 'limit', 'sort_by', 'sort_order', 'n_last_days', 'extra_n_days', 'is_active')
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         if db_field.name == "api_key":
@@ -2416,6 +2417,13 @@ class ScraperAdmin(admin.ModelAdmin):
             return render_badge(f"CUSTOM ({masked})", "#198754")
         return render_badge("ENV DEFAULT", "#6c757d")
     api_key_badge.short_description = "API Key"
+
+    @admin.display(description="N Last Days", ordering="n_last_days")
+    def lookback_display(self, obj):
+        extra = getattr(obj, "extra_n_days", 0) or 0
+        if extra > 0:
+            return f"{obj.n_last_days} (+{extra})"
+        return str(obj.n_last_days)
 
     def status_badge(self, obj):
         return render_badge("ACTIVE", "#198754") if obj.is_active else render_badge("DISABLED", "#6c757d")
@@ -2837,6 +2845,8 @@ class PipelineRunAdmin(admin.ModelAdmin):
     actions = [
         'run_full_pipeline',
         'rerun_with_reprocessing',
+        'repeat_run_action',
+        'repeat_run_redownload_reprocess_action',
         'tick_selected_runs',
         'pause_selected_runs',
         'resume_selected_runs',
@@ -3213,6 +3223,69 @@ class PipelineRunAdmin(admin.ModelAdmin):
             tick_agent_process(str(agent.id))
         self.message_user(request, f"Launched forced reprocessing run for {queryset.count()} pipeline run(s).")
 
+    def _create_and_launch_repeated_run(self, request, source_pr, *, force_redownload_reprocess: bool = False):
+        from research_intelligence.models import Paper
+        from research_intelligence.tasks.orchestrator.agent_engine import tick_agent_process
+
+        cfg = dict(source_pr.configuration_override or {})
+        reprocess = True if force_redownload_reprocess else bool(source_pr.reprocess_existing)
+        cfg["reprocess_existing"] = reprocess
+
+        if force_redownload_reprocess:
+            Paper.objects.filter(workspace=source_pr.workspace).update(
+                original_pdf_path="",
+                converted_md_path="",
+                document_registry=None,
+            )
+            prefix = "Repeat (Re-download & Reprocess)"
+        else:
+            prefix = "Repeat"
+
+        base_name = (source_pr.name or "").strip() or f"Pipeline Run {str(source_pr.id)[:8]}"
+        new_pr = PipelineRun.objects.create(
+            workspace=source_pr.workspace,
+            schedule=source_pr.schedule,
+            name=f"{prefix} - {base_name}"[:255],
+            status='running',
+            current_stage='search',
+            reprocess_existing=reprocess,
+            triggered_by=request.user if request.user.is_authenticated else source_pr.triggered_by,
+            configuration_override=cfg,
+        )
+        agent = ResearchAgentProcess.objects.create(
+            workspace=source_pr.workspace,
+            pipeline_run=new_pr,
+            triggered_by=request.user if request.user.is_authenticated else source_pr.triggered_by,
+            name=f"{prefix} - {source_pr.workspace.name}"[:255],
+            status='running',
+            current_step='initialized',
+            configuration_override=cfg,
+        )
+        tick_agent_process(str(agent.id))
+        return new_pr
+
+    @admin.action(description="🔁 Repeat Run (Create & Launch New Copy)")
+    def repeat_run_action(self, request, queryset):
+        created_ids = [
+            str(self._create_and_launch_repeated_run(request, pr, force_redownload_reprocess=False).id)[:8]
+            for pr in queryset
+        ]
+        self.message_user(
+            request,
+            f"🔁 Created and launched {len(created_ids)} repeated pipeline run(s): {', '.join(created_ids)}."
+        )
+
+    @admin.action(description="🔄 Repeat Run & Re-download / Reprocess All Documents")
+    def repeat_run_redownload_reprocess_action(self, request, queryset):
+        created_ids = [
+            str(self._create_and_launch_repeated_run(request, pr, force_redownload_reprocess=True).id)[:8]
+            for pr in queryset
+        ]
+        self.message_user(
+            request,
+            f"🔄 Cleared cached document paths and launched {len(created_ids)} full re-download/reprocess run(s): {', '.join(created_ids)}."
+        )
+
     @admin.action(description="▶️ Advance/Tick Selected Run(s)")
     def tick_selected_runs(self, request, queryset):
         from research_intelligence.tasks.orchestrator.agent_engine import run_pipeline_tick
@@ -3446,7 +3519,7 @@ class ComponentRunAdmin(admin.ModelAdmin):
         'triggered_by_display'
     )
     ordering = ('-started_at', '-id')
-    list_select_related = ('pipeline_run', 'pipeline_run__workspace', 'pipeline_run__triggered_by')
+    list_select_related = ('pipeline_run', 'pipeline_run__workspace', 'pipeline_run__triggered_by', 'scraper')
     list_filter = (ComponentRunWorkspaceFilter, 'pipeline_run__triggered_by', 'step_type', 'status', 'started_at')
     search_fields = ('id', 'component_name', 'celery_task_id', 'pipeline_run__id', 'pipeline_run__workspace__name', 'pipeline_run__triggered_by__username', 'pipeline_run__triggered_by__email')
     raw_id_fields = ('pipeline_run',)
@@ -3586,7 +3659,23 @@ class ComponentRunAdmin(admin.ModelAdmin):
                 label = 'Full-Text Screening'
         bg = colors.get(obj.component_name, colors.get(obj.step_type, '#6c757d'))
         text_color = '#000000' if bg in ('#ffc107', '#0dcaf0') else '#ffffff'
-        return render_badge(label, bg, text_color)
+        main_badge = render_badge(label, bg, text_color)
+        if obj.step_type == 'search':
+            if obj.scraper:
+                prov_colors = {
+                    'arxiv': '#fd7e14',
+                    'openalex': '#0d6efd',
+                    'lens': '#6f42c1',
+                    'google_patents': '#d63384',
+                }
+                prov_label = obj.scraper.get_provider_display()
+                prov_bg = prov_colors.get(obj.scraper.provider, '#6c757d')
+                sub_badge = render_badge(prov_label, prov_bg, '#ffffff')
+                return format_html('{}<div style="margin-top: 4px;">{}</div>', main_badge, sub_badge)
+            elif obj.component_name:
+                sub_badge = render_badge(obj.component_name, '#6c757d', '#ffffff')
+                return format_html('{}<div style="margin-top: 4px;">{}</div>', main_badge, sub_badge)
+        return main_badge
     step_type_badge.short_description = "Step Type"
 
     def status_badge(self, obj):
@@ -5586,8 +5675,10 @@ class LLMUsageRecordAdmin(admin.ModelAdmin):
         'llm_model_badge',
         'workspace_display',
         'tokens_in_fmt',
+        'tokens_cached_fmt',
         'tokens_out_fmt',
         'total_tokens_fmt',
+        'eur_cost_fmt',
         'usd_cost_fmt',
         'user_display',
         'pipeline_run_link',
@@ -5640,37 +5731,59 @@ class LLMUsageRecordAdmin(admin.ModelAdmin):
 
         filtered_stats = filtered_qs.aggregate(
             prompt_tokens=Sum('tokens_in'),
+            cached_tokens=Sum('tokens_cached'),
             output_tokens=Sum('tokens_out'),
             total_tokens=Sum('total_tokens'),
-            total_cost=Sum('usd_cost'),
+            total_cost_usd=Sum('usd_cost'),
+            total_cost_eur=Sum('eur_cost'),
             total_count=Count('id')
         )
 
         # 2. All-time global totals across the entire platform
         all_time_stats = LLMUsageRecord.objects.aggregate(
             prompt_tokens=Sum('tokens_in'),
+            cached_tokens=Sum('tokens_cached'),
             output_tokens=Sum('tokens_out'),
             total_tokens=Sum('total_tokens'),
-            total_cost=Sum('usd_cost'),
+            total_cost_usd=Sum('usd_cost'),
+            total_cost_eur=Sum('eur_cost'),
             total_count=Count('id')
         )
 
         f_count = filtered_stats['total_count'] or 0
         a_count = all_time_stats['total_count'] or 0
 
+        total_usd = float(filtered_stats['total_cost_usd'] or 0.0)
+        total_eur = float(filtered_stats['total_cost_eur'] or 0.0)
+        if total_eur == 0.0 and total_usd > 0.0:
+            from .services.exchange_rate_service import get_usd_to_eur_rate
+            rate = float(get_usd_to_eur_rate())
+            total_eur = round(total_usd * rate, 4)
+
+        all_usd = float(all_time_stats['total_cost_usd'] or 0.0)
+        all_eur = float(all_time_stats['total_cost_eur'] or 0.0)
+        if all_eur == 0.0 and all_usd > 0.0:
+            from .services.exchange_rate_service import get_usd_to_eur_rate
+            rate = float(get_usd_to_eur_rate())
+            all_eur = round(all_usd * rate, 4)
+
         extra_context['ledger_stats'] = {
             'filtered': {
                 'prompt_tokens': filtered_stats['prompt_tokens'] or 0,
+                'cached_tokens': filtered_stats['cached_tokens'] or 0,
                 'output_tokens': filtered_stats['output_tokens'] or 0,
                 'total_tokens': filtered_stats['total_tokens'] or 0,
-                'total_cost': float(filtered_stats['total_cost'] or 0.0),
+                'total_cost_usd': total_usd,
+                'total_cost_eur': total_eur,
                 'total_count': f_count,
             },
             'all_time': {
                 'prompt_tokens': all_time_stats['prompt_tokens'] or 0,
+                'cached_tokens': all_time_stats['cached_tokens'] or 0,
                 'output_tokens': all_time_stats['output_tokens'] or 0,
                 'total_tokens': all_time_stats['total_tokens'] or 0,
-                'total_cost': float(all_time_stats['total_cost'] or 0.0),
+                'total_cost_usd': all_usd,
+                'total_cost_eur': all_eur,
                 'total_count': a_count,
             },
             'is_filtered': (f_count != a_count)
@@ -5733,12 +5846,20 @@ class LLMUsageRecordAdmin(admin.ModelAdmin):
     workspace_display.admin_order_field = "workspace_name_snapshot"
 
     def tokens_in_fmt(self, obj):
-        return f"{obj.tokens_in:,}"
+        return f"{(obj.tokens_in or 0):,}"
     tokens_in_fmt.short_description = "Prompt In"
     tokens_in_fmt.admin_order_field = "tokens_in"
 
+    def tokens_cached_fmt(self, obj):
+        cached = getattr(obj, 'tokens_cached', 0) or 0
+        if cached > 0:
+            return format_html(f'<span style="color: #0ea5e9; font-weight: 600; white-space: nowrap;">{cached:,}</span>')
+        return format_html('<span style="color: #94a3b8;">0</span>')
+    tokens_cached_fmt.short_description = "Cached In"
+    tokens_cached_fmt.admin_order_field = "tokens_cached"
+
     def tokens_out_fmt(self, obj):
-        return f"{obj.tokens_out:,}"
+        return f"{(obj.tokens_out or 0):,}"
     tokens_out_fmt.short_description = "Output"
     tokens_out_fmt.admin_order_field = "tokens_out"
 
@@ -5747,8 +5868,18 @@ class LLMUsageRecordAdmin(admin.ModelAdmin):
     total_tokens_fmt.short_description = "Total Tokens"
     total_tokens_fmt.admin_order_field = "total_tokens"
 
+    def eur_cost_fmt(self, obj):
+        cost = getattr(obj, 'eur_cost', None)
+        if (not cost or cost == 0) and obj.usd_cost and obj.usd_cost > 0:
+            rate = getattr(obj, 'exchange_rate_applied', None) or Decimal("0.945000")
+            cost = (obj.usd_cost * rate).quantize(Decimal("0.000001"))
+        cost = cost or Decimal("0.000000")
+        return format_html(f'<span style="color: #0d6efd; font-weight: 700; white-space: nowrap;">€{cost:.5f}</span>')
+    eur_cost_fmt.short_description = "Cost (EUR)"
+    eur_cost_fmt.admin_order_field = "eur_cost"
+
     def usd_cost_fmt(self, obj):
-        return format_html(f'<span style="color: #198754; font-weight: 600; white-space: nowrap;">${obj.usd_cost:.5f}</span>')
+        return format_html(f'<span style="color: #64748b; font-weight: 500; font-size: 11px; white-space: nowrap;">${obj.usd_cost:.5f}</span>')
     usd_cost_fmt.short_description = "Cost (USD)"
     usd_cost_fmt.admin_order_field = "usd_cost"
 
@@ -5766,6 +5897,20 @@ class LLMUsageRecordAdmin(admin.ModelAdmin):
         except Exception:
             return format_html(f'<span style="font-family: monospace; font-size: 11px; color: #6c757d; white-space: nowrap;">{obj.pipeline_run_id[:8]}...</span>')
     pipeline_run_link.short_description = "Pipeline"
+
+
+@admin.register(DailyExchangeRate)
+class DailyExchangeRateAdmin(admin.ModelAdmin):
+    list_display = ('date', 'rate_display', 'from_currency', 'to_currency', 'source', 'created_at')
+    list_filter = ('from_currency', 'to_currency', 'source', 'date')
+    search_fields = ('date', 'source')
+    date_hierarchy = 'date'
+    ordering = ('-date',)
+
+    def rate_display(self, obj):
+        return format_html(f'<strong>1 {obj.from_currency} = €{obj.rate:.6f}</strong>')
+    rate_display.short_description = "Conversion Rate"
+    rate_display.admin_order_field = "rate"
 
 
 @admin.register(DocumentRegistry)
@@ -6063,5 +6208,33 @@ def get_admin_urls():
     return custom_urls + _original_admin_get_urls()
 
 admin.site.get_urls = get_admin_urls
+
+
+# Register Django's built-in Admin Audit Log (LogEntry)
+from django.contrib.admin.models import LogEntry
+
+
+@admin.register(LogEntry)
+class LogEntryAdmin(admin.ModelAdmin):
+    list_display = (
+        'action_time',
+        'user',
+        'content_type',
+        'object_repr',
+        'action_flag',
+        'change_message',
+    )
+    list_filter = ('action_flag', 'content_type', 'action_time')
+    search_fields = ('object_repr', 'change_message', 'user__username', 'user__email')
+    date_hierarchy = 'action_time'
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 

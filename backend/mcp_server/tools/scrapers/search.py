@@ -19,6 +19,7 @@ def preview_search_query_logic(
     n_last_days: int = None,
     workspace_id: str = None,
     api_key: str = None,
+    extra_n_days: int = 0,
 ) -> str:
     """Executes a live search query against a scientific provider (arXiv, OpenAlex, Lens.org, Google Patents) without downloading PDFs or storing DB runs."""
     valid_providers = [choice[0] for choice in Scraper.PROVIDER_CHOICES]
@@ -38,6 +39,7 @@ def preview_search_query_logic(
             n_last_days=n_last_days,
             api_key=api_key,
             workspace_id=workspace_id,
+            extra_n_days=extra_n_days,
         )
         return json.dumps(payload, indent=2, cls=DjangoJSONEncoder)
     except Exception as e:

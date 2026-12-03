@@ -26,6 +26,7 @@ def list_scrapers_logic(user, workspace_id: str) -> str:
             "sort_by": getattr(s, 'sort_by', 'relevance'),
             "sort_order": getattr(s, 'sort_order', 'desc'),
             "n_last_days": getattr(s, 'n_last_days', 7),
+            "extra_n_days": getattr(s, 'extra_n_days', 0),
             "is_active": s.is_active,
             "has_api_key": bool(getattr(s, 'api_key', '')),
             "created_at": s.created_at.isoformat()
@@ -61,6 +62,7 @@ def get_scraper_logic(user, scraper_id: str) -> str:
         "sort_by": getattr(scraper, 'sort_by', 'relevance'),
         "sort_order": getattr(scraper, 'sort_order', 'desc'),
         "n_last_days": getattr(scraper, 'n_last_days', 7),
+        "extra_n_days": getattr(scraper, 'extra_n_days', 0),
         "is_active": scraper.is_active,
         "has_api_key": bool(getattr(scraper, 'api_key', '')),
         "created_at": scraper.created_at.isoformat()
@@ -78,7 +80,8 @@ def create_scraper_logic(
     sort_order: str = "desc",
     n_last_days: int = 7,
     is_active: bool = True,
-    api_key: str = ""
+    api_key: str = "",
+    extra_n_days: int = 0,
 ) -> str:
     """Create a new data scraper configuration (arXiv, OpenAlex, Lens.org, or Google Patents) for a workspace."""
     workspace, membership, error = check_workspace_access(user, workspace_id, required_roles=['admin', 'manager'])
@@ -109,6 +112,7 @@ def create_scraper_logic(
             sort_by=sort_by,
             sort_order=sort_order,
             n_last_days=n_last_days if n_last_days is not None else 7,
+            extra_n_days=max(0, int(extra_n_days)) if extra_n_days is not None else 0,
             is_active=is_active,
             api_key=api_key or ""
         )
@@ -122,6 +126,7 @@ def create_scraper_logic(
             "sort_by": scraper.sort_by,
             "sort_order": scraper.sort_order,
             "n_last_days": scraper.n_last_days,
+            "extra_n_days": scraper.extra_n_days,
             "is_active": scraper.is_active,
             "has_api_key": bool(scraper.api_key)
         }, indent=2)
@@ -139,7 +144,8 @@ def update_scraper_logic(
     sort_order: str = None,
     n_last_days: int = None,
     is_active: bool = None,
-    api_key: str = None
+    api_key: str = None,
+    extra_n_days: int = None,
 ) -> str:
     """Update an existing scraper configuration."""
     try:
@@ -179,6 +185,9 @@ def update_scraper_logic(
     if n_last_days is not None:
         scraper.n_last_days = n_last_days
 
+    if extra_n_days is not None:
+        scraper.extra_n_days = max(0, int(extra_n_days))
+
     if is_active is not None:
         scraper.is_active = is_active
 
@@ -197,6 +206,7 @@ def update_scraper_logic(
         "sort_by": scraper.sort_by,
         "sort_order": scraper.sort_order,
         "n_last_days": scraper.n_last_days,
+        "extra_n_days": scraper.extra_n_days,
         "is_active": scraper.is_active,
         "has_api_key": bool(scraper.api_key)
     }, indent=2)
